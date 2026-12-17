@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+@testable import GestureCore
+@testable import SimulatorEngine
 @testable import GestureKit
 
 private func tempStore() -> DeviceCatalogStore {

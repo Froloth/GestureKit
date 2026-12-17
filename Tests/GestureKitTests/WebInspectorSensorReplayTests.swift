@@ -1,6 +1,11 @@
 import Testing
 import Foundation
 import Darwin
+@testable import GestureCore
+@testable import SimulatorCoordination
+@testable import PhysicalDeviceKit
+@testable import WebInspectorKit
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 // WebInspector `ref` serialization and the MCP `webinspector` access gate (lease / protection / physical allowlist).

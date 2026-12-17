@@ -1,6 +1,9 @@
 import Testing
 import Foundation
 import Darwin
+@testable import GestureCore
+@testable import SimulatorCoordination
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 // `gesturectl budget --would-boot` contract for the host PreToolUse budget hook: exit 0 when allowed, 3 when full,

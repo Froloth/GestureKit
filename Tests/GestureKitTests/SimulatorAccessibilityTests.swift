@@ -2,6 +2,8 @@ import Testing
 import Foundation
 import CoreGraphics
 import SimBridge
+@testable import GestureCore
+@testable import SimulatorEngine
 @testable import GestureKit
 
 private let screen = CGSize(width: 400, height: 800)

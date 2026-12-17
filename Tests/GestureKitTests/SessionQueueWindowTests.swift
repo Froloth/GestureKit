@@ -2,6 +2,10 @@ import CoreGraphics
 import Foundation
 import SimBridge
 import Testing
+@testable import GestureCore
+@testable import SimulatorEngine
+@testable import SimulatorCoordination
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 private func tempCoordDir(_ tag: String = "sqw") -> URL {

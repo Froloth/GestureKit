@@ -2,6 +2,11 @@ import Testing
 import Foundation
 import AppKit
 import CoreGraphics
+@testable import GestureCore
+@testable import SimulatorEngine
+@testable import SimulatorCoordination
+@testable import SimulatorTurbo
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 @Suite("SimulatorTurboPro Capabilities")

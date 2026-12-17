@@ -3,6 +3,9 @@ import CryptoKit
 import Foundation
 import Testing
 import XPC
+@testable import GestureCore
+@testable import PhysicalDeviceKit
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 // MARK: - Fixtures

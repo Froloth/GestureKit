@@ -1,6 +1,9 @@
 import Testing
 import Foundation
 import Darwin
+@testable import GestureCore
+@testable import SimulatorCoordination
+@testable import WebInspectorKit
 @testable import GestureKit
 
 // MARK: - WebInspectorRedactor

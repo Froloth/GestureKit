@@ -1,6 +1,13 @@
 import Testing
 import Foundation
 import CoreGraphics
+@testable import GestureCore
+@testable import SimulatorEngine
+@testable import SimulatorCoordination
+@testable import SimulatorTurbo
+@testable import PhysicalDeviceKit
+@testable import WebInspectorKit
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 // MARK: Helpers

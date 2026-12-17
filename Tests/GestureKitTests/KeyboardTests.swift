@@ -1,4 +1,6 @@
 import Testing
+@testable import GestureCore
+@testable import SimulatorEngine
 @testable import GestureKit
 
 @Test func hangulSyllablesBecomeTwoSetKeys() {

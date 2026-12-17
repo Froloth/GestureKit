@@ -1,6 +1,8 @@
 import Testing
 import Foundation
 import Darwin
+@testable import GestureCore
+@testable import SimulatorCoordination
 @testable import GestureKit
 
 private func tempStore() -> LeaseStore {

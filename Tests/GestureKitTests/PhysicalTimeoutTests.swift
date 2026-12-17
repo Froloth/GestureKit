@@ -1,5 +1,8 @@
 import Testing
 import Foundation
+@testable import GestureCore
+@testable import PhysicalDeviceKit
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 // 기기에 닿지 못해 응답 없는 하위 프로세스·호출이 physical 도구를 끝없이 붙잡지 않는지 본다.

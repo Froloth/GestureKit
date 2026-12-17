@@ -172,8 +172,11 @@ func run() throws {
     let hub = try SimulatorHub()
     let command = args.removeFirst()
 
+    if EngineEnvironment.shared.beforeSimulatorCommand == nil {
+        SimulatorFreezeManager.installEngineHooks()
+    }
     if !noAppFlag, !["sessions", "queue", "list", "devices", "example", "export-xctest", "mcp", "telemetry", "frozen", "pair", "serve", "ps", "saved", "app-cache"].contains(command) {
-        GestureHubLauncher.ensureMenuBarAppRunning()
+        EngineEnvironment.shared.companionAppAutoLauncher?()
     }
 
     if try runTurboServiceCommand(command, hub: hub, udidOption: udidOption, leaseToken: leaseToken,

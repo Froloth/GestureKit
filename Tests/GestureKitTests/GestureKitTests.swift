@@ -1,6 +1,9 @@
 import Testing
 import Foundation
 import CoreGraphics
+@testable import GestureCore
+@testable import SimulatorEngine
+@testable import SimulatorTurbo
 @testable import GestureKit
 
 private let iPhone = ScreenGeometry(aspect: 2622.0 / 1206.0)

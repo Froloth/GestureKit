@@ -2,6 +2,10 @@ import Testing
 import Foundation
 import Darwin
 import SimBridge
+@testable import GestureCore
+@testable import SimulatorEngine
+@testable import SimulatorCoordination
+@testable import GestureAutomationServer
 @testable import GestureKit
 
 // MARK: 도우미

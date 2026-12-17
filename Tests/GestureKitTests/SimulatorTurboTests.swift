@@ -2,6 +2,10 @@ import Foundation
 import CoreGraphics
 import IOSurface
 import Testing
+@testable import GestureCore
+@testable import SimulatorEngine
+@testable import SimulatorCoordination
+@testable import SimulatorTurbo
 @testable import GestureKit
 
 @Test func compactEtimeFormatsProcessUptimes() {

@@ -1,5 +1,7 @@
 import Foundation
 import Testing
+@testable import GestureCore
+@testable import SimulatorEngine
 @testable import GestureKit
 
 private func display(_ id: Int, rotation: String, primary: Bool, active: Bool? = nil, backlight: String? = nil) -> [String: Any] {
