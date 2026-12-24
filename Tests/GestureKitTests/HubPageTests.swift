@@ -11,7 +11,8 @@ import Testing
                                          options: [.caseInsensitive, .dotMatchesLineSeparators])
     for authorized in [false, true] {
         let address = "http://127.0.0.1:\(status.port)/" + (authorized ? "?token=fixture" : "")
-        let (data, _) = try await URLSession.shared.data(from: #require(URL(string: address)))
+        let (data, response) = try await URLSession.shared.data(from: #require(URL(string: address)))
+        #expect((response as? HTTPURLResponse)?.value(forHTTPHeaderField: "X-Frame-Options") == "DENY")
         let html = String(decoding: data, as: UTF8.self)
         let matches = scripts.matches(in: html, range: NSRange(html.startIndex..., in: html))
         #expect(matches.contains { $0.range(at: 2).location != NSNotFound })

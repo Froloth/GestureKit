@@ -947,6 +947,7 @@ public final class GestureWebHub: @unchecked Sendable {
             "Content-Length: \(data.count)",
             "Cache-Control: no-store",
             "Referrer-Policy: no-referrer",
+            "X-Frame-Options: DENY",
             "Connection: close",
             "",
             ""
