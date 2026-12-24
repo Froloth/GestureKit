@@ -194,7 +194,7 @@ public final class GestureWebHub: @unchecked Sendable {
         guard isCurrent, st.running else { throw ended }
         let udid = try udid.flatMap { $0.isEmpty ? nil : try resolveUDID($0) }
         let tok = "ghs_" + Self.generateToken()
-        let exp = Date().addingTimeInterval(max(30, min(86400 * 7, ttlSeconds)))
+        let exp = Date().addingTimeInterval(max(30, min(86400 * 7, ttlSeconds.isFinite ? ttlSeconds : 1800)))
         let devQuery = udid.map { "&udid=\($0)" } ?? ""
         let localURL = "http://127.0.0.1:\(st.port)/?token=\(tok)\(devQuery)"
         let lanIP = Self.primaryLANAddress()
@@ -210,7 +210,7 @@ public final class GestureWebHub: @unchecked Sendable {
 
     public static func parseTTL(_ raw: String?) -> TimeInterval {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return 1800 }
-        if let plain = Double(raw) { return max(30, plain) }
+        if let plain = Double(raw) { return plain.isFinite ? max(30, plain) : 1800 }
         let low = raw.lowercased()
         let mult: Double
         let numPart: Substring
@@ -219,7 +219,7 @@ public final class GestureWebHub: @unchecked Sendable {
         else if low.hasSuffix("m") { mult = 60; numPart = low.dropLast() }
         else if low.hasSuffix("s") { mult = 1; numPart = low.dropLast() }
         else { return 1800 }
-        guard let number = Double(numPart.trimmingCharacters(in: .whitespaces)) else { return 1800 }
+        guard let number = Double(numPart.trimmingCharacters(in: .whitespaces)), (number * mult).isFinite else { return 1800 }
         return max(30, number * mult)
     }
 

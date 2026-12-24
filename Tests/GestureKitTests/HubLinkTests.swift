@@ -68,8 +68,18 @@ final class HubFixtureDevice: GHSimDeviceInfo {
 
 @Test func linkLifetimeReadsNumberAndUnit() {
     for (text, seconds) in [("30m", 1_800), ("1 h", 3_600), (" 2 d ", 172_800), ("90", 90), ("45s", 45), ("5s", 30),
-                            ("expired", 1_800), ("m", 1_800), ("later", 1_800), ("", 1_800)] as [(String, Double)] {
+                            ("expired", 1_800), ("m", 1_800), ("later", 1_800), ("", 1_800), ("inf", 1_800),
+                            ("nan", 1_800), ("-inf", 1_800), ("inf d", 1_800), ("nan h", 1_800), ("1e308 d", 1_800)] as [(String, Double)] {
         #expect(GestureWebHub.parseTTL(text) == seconds)
     }
     #expect(GestureWebHub.parseTTL(nil) == 1_800)
+}
+
+@Test(arguments: [Double.infinity, -.infinity, .nan])
+func linkLifetimeIsFinite(_ seconds: Double) throws {
+    let hub = GestureWebHub()
+    try hub.start(port: 0, token: "fixture")
+    defer { hub.stop() }
+    let left = try hub.createScopedLink(ttlSeconds: seconds).expiresAt.timeIntervalSinceNow
+    #expect(left > 1_790 && left <= 1_800)
 }
