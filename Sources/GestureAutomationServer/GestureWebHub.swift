@@ -109,8 +109,9 @@ public final class GestureWebHub: @unchecked Sendable {
                 break
             }
         }
-        newListener.newConnectionHandler = { [weak self] conn in
-            self?.handleConnection(conn)
+        newListener.newConnectionHandler = { [weak self, weak newListener] conn in
+            guard let self, let newListener else { conn.cancel(); return }
+            self.handleConnection(conn, from: newListener)
         }
         newListener.start(queue: serverQueue)
         _ = ready.wait(timeout: .now() + 3.0)
@@ -155,29 +156,64 @@ public final class GestureWebHub: @unchecked Sendable {
         old?.cancel()
     }
 
+    private static let unknownTarget = "Expected a simulator UDID or a unique simulator name."
+
+    var inventory: (() -> [GHSimDeviceInfo])?
+    var isProtected: (String) -> Bool = { LeaseStore.shared.isProtected($0) }
+
+    /// A name never selects a simulator whose runtime is missing, unless it is booted. An exact UDID does.
+    /// `preferBooted` accepts a shared name when exactly one simulator with that name is booted.
+    func resolveUDID(_ value: String, preferBooted: Bool = false) throws -> String {
+        let devices = try inventory?() ?? ensureHub().devices()
+        if let exact = devices.first(where: { $0.udid.caseInsensitiveCompare(value) == .orderedSame }) {
+            return exact.udid
+        }
+        var matches = devices.filter {
+            $0.name.caseInsensitiveCompare(value) == .orderedSame && ($0.isBooted || !$0.runtimeName.isEmpty)
+        }
+        if preferBooted, matches.count > 1 { matches = matches.filter(\.isBooted) }
+        guard matches.count == 1 else {
+            throw GestureHubError(Self.unknownTarget)
+        }
+        return matches[0].udid
+    }
+
     /// 만료 시간(TTL)과 읽기 전용/조작 권한, 특정 기기 범위를 지정한 공유 링크를 발급한다.
     public func createScopedLink(udid: String? = nil, allowControl: Bool = false, ttlSeconds: TimeInterval = 1800) throws -> ScopedLink {
-        let st = self.status
-        guard st.running else {
-            throw GestureHubError("웹 허브가 실행 중이 아닙니다 (먼저 gesturectl serve 또는 GUI 웹 허브를 켜세요)")
-        }
+        lock.lock()
+        let source = listener
+        lock.unlock()
+        return try createScopedLink(udid: udid, allowControl: allowControl, ttlSeconds: ttlSeconds, for: source)
+    }
+
+    /// The link belongs to `source`, the listener that authorized the request. If that listener has ended, there is no link.
+    private func createScopedLink(udid: String?, allowControl: Bool, ttlSeconds: TimeInterval,
+                                  for source: NWListener?) throws -> ScopedLink {
+        let ended = GestureHubError("웹 허브가 실행 중이 아닙니다 (먼저 gesturectl serve 또는 GUI 웹 허브를 켜세요)")
+        lock.lock()
+        let isCurrent = listener === source
+        let st = currentStatus
+        lock.unlock()
+        guard isCurrent, st.running else { throw ended }
+        let udid = try udid.flatMap { $0.isEmpty ? nil : try resolveUDID($0) }
         let tok = "ghs_" + Self.generateToken()
-        let exp = Date().addingTimeInterval(max(30, min(86400 * 7, ttlSeconds)))
-        let devQuery = (udid?.isEmpty == false) ? "&udid=\(udid!)" : ""
+        let exp = Date().addingTimeInterval(max(30, min(86400 * 7, ttlSeconds.isFinite ? ttlSeconds : 1800)))
+        let devQuery = udid.map { "&udid=\($0)" } ?? ""
         let localURL = "http://127.0.0.1:\(st.port)/?token=\(tok)\(devQuery)"
         let lanIP = Self.primaryLANAddress()
         let lanURL = (st.host == "127.0.0.1" || st.host == "localhost") ? nil : lanIP.map { "http://\($0):\(st.port)/?token=\(tok)\(devQuery)" }
-        let link = ScopedLink(token: tok, udid: udid?.isEmpty == true ? nil : udid, allowControl: allowControl,
+        let link = ScopedLink(token: tok, udid: udid, allowControl: allowControl,
                               expiresAt: exp, localURL: localURL, lanURL: lanURL)
         lock.lock()
+        defer { lock.unlock() }
+        guard listener === source else { throw ended }
         scopedLinks[tok] = link
-        lock.unlock()
         return link
     }
 
     public static func parseTTL(_ raw: String?) -> TimeInterval {
         guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return 1800 }
-        if let plain = Double(raw) { return max(30, plain) }
+        if let plain = Double(raw) { return plain.isFinite ? max(30, plain) : 1800 }
         let low = raw.lowercased()
         let mult: Double
         let numPart: Substring
@@ -186,7 +222,8 @@ public final class GestureWebHub: @unchecked Sendable {
         else if low.hasSuffix("m") { mult = 60; numPart = low.dropLast() }
         else if low.hasSuffix("s") { mult = 1; numPart = low.dropLast() }
         else { return 1800 }
-        return max(30, (Double(numPart) ?? 30) * mult)
+        guard let number = Double(numPart.trimmingCharacters(in: .whitespaces)), (number * mult).isFinite else { return 1800 }
+        return max(30, number * mult)
     }
 
     private func mcpServer(owner: String) -> GestureMCPServer {
@@ -225,6 +262,7 @@ public final class GestureWebHub: @unchecked Sendable {
     }
 
     private func controller(for udid: String) throws -> DeviceController {
+        let udid = udid.uppercased()
         lock.lock()
         if let cached = controllers[udid], cached.session.isBooted {
             lock.unlock()
@@ -241,47 +279,81 @@ public final class GestureWebHub: @unchecked Sendable {
 
     // MARK: - HTTP Connection Handling
 
-    private func handleConnection(_ conn: NWConnection) {
+    private func handleConnection(_ conn: NWConnection, from source: NWListener) {
         conn.start(queue: serverQueue)
-        readHTTPRequest(conn: conn, buffer: Data())
+        readHTTPRequest(conn: conn, from: source, buffer: Data())
     }
 
-    private func readHTTPRequest(conn: NWConnection, buffer: Data) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
-            guard let self else { conn.cancel(); return }
+    private func readHTTPRequest(conn: NWConnection, from source: NWListener, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak source] chunk, _, isComplete, error in
+            guard let self, let source else { conn.cancel(); return }
             var acc = buffer
             if let chunk { acc.append(chunk) }
             if let headerEnd = acc.range(of: Data("\r\n\r\n".utf8)) {
                 let headerData = acc[..<headerEnd.lowerBound]
-                let headerStr = String(data: headerData, encoding: .utf8) ?? ""
-                let contentLength = Self.parseContentLength(headerStr)
-                let bodyStart = headerEnd.upperBound
-                let receivedBody = acc.count - bodyStart
-                if receivedBody >= contentLength || isComplete || acc.count > 4_000_000 {
-                    let body = acc.subdata(in: bodyStart..<min(acc.count, bodyStart + contentLength))
-                    self.dispatchHTTP(conn: conn, header: headerStr, body: body)
+                guard headerData.count <= 65_536, let headerStr = String(data: headerData, encoding: .utf8),
+                      let contentLength = Self.parseContentLength(headerStr) else {
+                    self.sendJSON(conn, status: 400, ["ok": false, "error": "Invalid HTTP headers"])
                     return
                 }
+                let bodyStart = headerEnd.upperBound
+                if acc.count - bodyStart >= contentLength {
+                    let body = acc.subdata(in: bodyStart..<(bodyStart + contentLength))
+                    self.dispatchHTTP(conn: conn, from: source, header: headerStr, body: body)
+                    return
+                }
+            } else if acc.count > 65_536 + 3 {
+                self.sendJSON(conn, status: 400, ["ok": false, "error": "Invalid HTTP headers"])
+                return
             }
-            if isComplete || error != nil || acc.count > 4_000_000 {
+            if isComplete || error != nil {
                 conn.cancel()
                 return
             }
-            self.readHTTPRequest(conn: conn, buffer: acc)
+            self.readHTTPRequest(conn: conn, from: source, buffer: acc)
         }
     }
 
-    private static func parseContentLength(_ header: String) -> Int {
-        for line in header.split(separator: "\r\n") {
-            let parts = line.split(separator: ":", maxSplits: 1)
-            if parts.count == 2 && parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
-                return max(0, min(4_000_000, Int(parts[1].trimmingCharacters(in: .whitespaces)) ?? 0))
+    static func parseContentLength(_ header: String) -> Int? {
+        var length: Int?
+        for line in header.split(separator: "\r\n").dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty,
+                  parts[0].utf8.allSatisfy({ (33...126).contains($0) }),
+                  parts[1].utf8.allSatisfy({ $0 == 9 || ($0 >= 32 && $0 != 127) }) else { return nil }
+            let name = parts[0].lowercased()
+            guard name != "transfer-encoding" else { return nil }
+            if name == "content-length" {
+                let value = parts[1].trimmingCharacters(in: .whitespaces)
+                guard length == nil, value.utf8.allSatisfy({ (48...57).contains($0) }),
+                      let count = Int(value), count <= 4_000_000 else { return nil }
+                length = count
             }
         }
-        return 0
+        return length ?? 0
     }
 
-    private func dispatchHTTP(conn: NWConnection, header: String, body: Data) {
+    static func acceptsLocalRequest(host: String?, origin: String?, method: String) -> Bool {
+        guard let host = host?.lowercased() else { return origin == nil }
+        let loopback = ["localhost", "127.0.0.1", "[::1]"]
+        guard loopback.contains(where: { address in
+            if host == address { return true }
+            guard host.hasPrefix(address + ":") else { return false }
+            let port = host.dropFirst(address.count + 1)
+            return port.utf8.allSatisfy { (48...57).contains($0) } && UInt16(port) != nil
+        }) else { return false }
+        guard method == "POST", let origin = origin?.lowercased() else { return true }
+        return origin == "http://" + host || origin == "https://" + host
+    }
+
+    private func dispatchHTTP(conn: NWConnection, from source: NWListener, header: String, body: Data) {
+        // One lock for both reads: a request belongs to the hub that accepted its connection.
+        lock.lock()
+        let isCurrent = listener === source
+        let st = currentStatus
+        lock.unlock()
+        guard isCurrent else { conn.cancel(); return }
+
         let lines = header.split(separator: "\r\n")
         guard let first = lines.first else { conn.cancel(); return }
         let reqParts = first.split(separator: " ")
@@ -289,20 +361,28 @@ public final class GestureWebHub: @unchecked Sendable {
         let method = String(reqParts[0])
         let rawTarget = String(reqParts[1])
 
-        guard let comps = URLComponents(string: "http://localhost" + rawTarget) else {
+        guard rawTarget.hasPrefix("/"), let comps = URLComponents(string: "http://localhost" + rawTarget) else {
             sendJSON(conn, status: 400, ["ok": false, "error": "Bad URL"])
             return
         }
         let path = comps.path
-        let query = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let query = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
 
         // 헤더 파싱 및 토큰/공유 링크 권한 검증
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
-            let kv = line.split(separator: ":", maxSplits: 1)
-            if kv.count == 2 {
-                headers[kv[0].trimmingCharacters(in: .whitespaces).lowercased()] = kv[1].trimmingCharacters(in: .whitespaces)
+            let kv = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard kv.count == 2 else { continue }
+            let key = kv[0].lowercased()
+            if st.token == nil, key == "host" || key == "origin", headers[key] != nil {
+                sendJSON(conn, status: 400, ["ok": false, "error": "Repeated request authority"])
+                return
             }
+            headers[key] = kv[1].trimmingCharacters(in: .whitespaces)
+        }
+        if st.token == nil, !Self.acceptsLocalRequest(host: headers["host"], origin: headers["origin"], method: method) {
+            sendJSON(conn, status: 403, ["ok": false, "error": "Host or Origin refused. Start the hub with a token to use another host name."])
+            return
         }
         var supplied = query["token"]
         if supplied == nil {
@@ -313,7 +393,6 @@ public final class GestureWebHub: @unchecked Sendable {
             }
         }
 
-        let st = self.status
         let authScope: AuthScope
         if let sup = supplied, sup.hasPrefix("ghs_") {
             lock.lock()
@@ -349,7 +428,12 @@ public final class GestureWebHub: @unchecked Sendable {
         case ("GET", "/"):
             sendHTML(conn, Self.consoleHTML)
         case ("GET", "/api/status"):
-            sendJSON(conn, status: 200, ["ok": true, "host": st.host, "port": Int(st.port), "localURL": st.localURL, "lanURL": st.lanURL ?? NSNull()])
+            var data: [String: Any] = ["ok": true, "host": st.host, "port": Int(st.port)]
+            if case .full = authScope {
+                data["localURL"] = st.localURL
+                data["lanURL"] = st.lanURL ?? NSNull()
+            }
+            sendJSON(conn, status: 200, data)
         case ("GET", "/api/devices"):
             handleListDevices(conn, scope: authScope)
         case ("GET", "/api/frame"):
@@ -363,7 +447,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 sendJSON(conn, status: 403, ["ok": false, "error": "Full access required to issue share links"])
                 return
             }
-            handleCreateLink(conn, body: body)
+            handleCreateLink(conn, from: source, body: body)
         case ("POST", "/api/mcp"):
             guard case .full = authScope else {
                 sendJSON(conn, status: 403, ["ok": false, "error": "Full access required for MCP"])
@@ -446,6 +530,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 "Content-Type: image/jpeg",
                 "Content-Length: \(jpeg.count)",
                 "Cache-Control: no-store",
+                "Referrer-Policy: no-referrer",
                 "X-Screen-Width: \(Int(px.width))",
                 "X-Screen-Height: \(Int(px.height))",
                 "Connection: close",
@@ -477,6 +562,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 "Content-Type: image/png",
                 "Content-Length: \(png.count)",
                 "Cache-Control: no-store",
+                "Referrer-Policy: no-referrer",
                 "Connection: close",
                 "",
                 ""
@@ -489,13 +575,20 @@ public final class GestureWebHub: @unchecked Sendable {
         }
     }
 
-    private func handleCreateLink(_ conn: NWConnection, body: Data) {
-        let json = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any]) ?? [:]
-        let udid = json["udid"] as? String
-        let allowControl = (json["control"] as? Bool) ?? false
-        let ttl = Self.parseTTL(json["ttl"] as? String)
+    private func handleCreateLink(_ conn: NWConnection, from source: NWListener, body: Data) {
+        struct Options: Decodable {
+            let udid: String?
+            let control: Bool?
+            let ttl: String?
+        }
+        let payload = body.isEmpty ? Data("{}".utf8) : body
+        guard let options = try? JSONDecoder().decode(Options.self, from: payload) else {
+            sendJSON(conn, status: 400, ["ok": false, "error": "Invalid share link options"])
+            return
+        }
         do {
-            let link = try createScopedLink(udid: udid, allowControl: allowControl, ttlSeconds: ttl)
+            let link = try createScopedLink(udid: options.udid, allowControl: options.control ?? false,
+                                            ttlSeconds: Self.parseTTL(options.ttl), for: source)
             sendJSON(conn, status: 200, [
                 "ok": true,
                 "token": link.token,
@@ -506,7 +599,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 "lanURL": link.lanURL ?? NSNull()
             ])
         } catch {
-            sendJSON(conn, status: 500, ["ok": false, "error": error.localizedDescription])
+            sendJSON(conn, status: 400, ["ok": false, "error": error.localizedDescription])
         }
     }
 
@@ -525,17 +618,21 @@ public final class GestureWebHub: @unchecked Sendable {
         }
     }
 
+    static func requiresFleetAccess(_ command: String) -> Bool {
+        ["telemetry", "frozen", "pairs", "fidelity"].contains(command)
+            || command.hasPrefix("saved_") || command.hasPrefix("pool_")
+    }
+
     private func handleRemoteExec(_ conn: NWConnection, body: Data, scope: AuthScope) {
         guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let cmd = json["cmd"] as? String else {
             sendJSON(conn, status: 400, ["ok": false, "error": "Missing cmd"])
             return
         }
-        guard let h = try? ensureHub() else {
-            sendJSON(conn, status: 500, ["ok": false, "error": "SimulatorHub unavailable"])
+        if case .scoped(.some, _) = scope, Self.requiresFleetAccess(cmd) {
+            sendJSON(conn, status: 403, ["ok": false, "error": "This command requires access to all simulators."])
             return
         }
-
         let readOnlyCmds: Set<String> = ["devices", "telemetry", "frozen", "ocr", "ax", "ax_audit", "ps", "net_log", "net_mock_list", "saved_list", "pool_status", "pairs"]
         let needsControl = !readOnlyCmds.contains(cmd)
         if case .scoped(_, let allowControl) = scope, needsControl && !allowControl {
@@ -543,17 +640,25 @@ public final class GestureWebHub: @unchecked Sendable {
             return
         }
 
+        guard let h = try? ensureHub() else {
+            sendJSON(conn, status: 500, ["ok": false, "error": "SimulatorHub unavailable"])
+            return
+        }
+
+        enum TargetError: Error { case outsideScope, invalid }
         func targetUDID(requireBooted: Bool = true) throws -> String {
-            if let raw = json["udid"] as? String, !raw.isEmpty {
-                if let hit = h.devices().first(where: { $0.udid.caseInsensitiveCompare(raw) == .orderedSame || $0.name.caseInsensitiveCompare(raw) == .orderedSame }) {
-                    if let denied = checkDeviceAllowed(hit.udid, scope: scope, needsControl: needsControl) {
-                        throw GestureHubError(denied)
-                    }
-                    return hit.udid
+            let raw = json["udid"] as? String
+            if let value = json["udid"], !(value is NSNull), raw == nil { throw TargetError.invalid }
+            if case .scoped(let id?, _) = scope {
+                if let raw, !raw.isEmpty {
+                    guard let resolved = try? resolveUDID(raw), resolved == id else { throw TargetError.outsideScope }
                 }
-                return raw
+                return id
             }
-            if case .scoped(let allowedUDID?, _) = scope { return allowedUDID }
+            if let raw, !raw.isEmpty {
+                guard let resolved = try? resolveUDID(raw, preferBooted: true) else { throw TargetError.invalid }
+                return resolved
+            }
             if requireBooted, let first = h.bootedDevices().first(where: { !LeaseStore.shared.isProtected($0.udid) }) ?? h.bootedDevices().first {
                 return first.udid
             }
@@ -711,6 +816,10 @@ public final class GestureWebHub: @unchecked Sendable {
             default:
                 sendJSON(conn, status: 400, ["ok": false, "error": "Unknown remote cmd: \(cmd)"])
             }
+        } catch TargetError.outsideScope {
+            sendJSON(conn, status: 403, ["ok": false, "error": "Device outside share link scope"])
+        } catch TargetError.invalid {
+            sendJSON(conn, status: 400, ["ok": false, "error": Self.unknownTarget])
         } catch {
             sendJSON(conn, status: 500, ["ok": false, "error": error.localizedDescription])
         }
@@ -718,13 +827,22 @@ public final class GestureWebHub: @unchecked Sendable {
 
     private func handleAction(_ conn: NWConnection, body: Data, scope: AuthScope) {
         guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-              let udid = json["udid"] as? String, !udid.isEmpty,
+              let raw = json["udid"] as? String, !raw.isEmpty,
               let op = json["op"] as? String else {
             sendJSON(conn, status: 400, ["ok": false, "error": "Invalid JSON body"])
             return
         }
-        if let denied = checkDeviceAllowed(udid, scope: scope, needsControl: true) {
+        if let denied = checkDeviceAllowed(raw, scope: scope, needsControl: true) {
             sendJSON(conn, status: 403, ["ok": false, "error": denied])
+            return
+        }
+        guard let udid = try? resolveUDID(raw, preferBooted: true) else {
+            sendJSON(conn, status: 400, ["ok": false, "error": Self.unknownTarget])
+            return
+        }
+        // A share link never changes a protected simulator, also not its power state.
+        if case .scoped = scope, isProtected(udid) {
+            sendJSON(conn, status: 403, ["ok": false, "error": "Protected device"])
             return
         }
         do {
@@ -754,7 +872,7 @@ public final class GestureWebHub: @unchecked Sendable {
             }
 
             // 입력 명령은 보호 기기/에이전트 임대를 존중한다(짧은 command 임대).
-            if LeaseStore.shared.isProtected(udid) {
+            if isProtected(udid) {
                 sendJSON(conn, status: 403, ["ok": false, "error": "Protected device"])
                 return
             }
@@ -824,13 +942,14 @@ public final class GestureWebHub: @unchecked Sendable {
     }
 
     private func sendJSON(_ conn: NWConnection, status: Int, _ obj: [String: Any]) {
-        let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+        let data = (JSONSerialization.isValidJSONObject(obj) ? try? JSONSerialization.data(withJSONObject: obj) : nil) ?? Data("{}".utf8)
         let statusText = status == 200 ? "OK" : (status == 401 ? "Unauthorized" : "Error")
         let hdr = [
             "HTTP/1.1 \(status) \(statusText)",
             "Content-Type: application/json; charset=utf-8",
             "Content-Length: \(data.count)",
             "Cache-Control: no-store",
+            "Referrer-Policy: no-referrer",
             "Connection: close",
             "",
             ""
@@ -847,6 +966,8 @@ public final class GestureWebHub: @unchecked Sendable {
             "Content-Type: text/html; charset=utf-8",
             "Content-Length: \(data.count)",
             "Cache-Control: no-store",
+            "Referrer-Policy: no-referrer",
+            "X-Frame-Options: DENY",
             "Connection: close",
             "",
             ""
@@ -1034,7 +1155,13 @@ public final class GestureWebHub: @unchecked Sendable {
         const el = document.createElement('div');
         el.className = 'dev-item' + (x.udid===cur?' active':'');
         const dot = x.frozen ? 'ice' : (x.booted ? 'on' : '');
-        el.innerHTML = `<span><span class="dot ${dot}"></span>${x.name}</span><span style="color:var(--muted);font-size:11px">${x.booted?x.memoryLabel:x.runtime}</span>`;
+        const label = document.createElement('span'), mark = document.createElement('span'), info = document.createElement('span');
+        mark.className = 'dot ' + dot;
+        label.textContent = x.name;
+        label.prepend(mark);
+        info.style.cssText = 'color:var(--muted);font-size:11px';
+        info.textContent = x.booted ? x.memoryLabel : x.runtime;
+        el.append(label, info);
         el.onclick = ()=>{ cur = x.udid; if(!x.booted) act('boot'); loadDevs(); };
         box.appendChild(el);
       }
@@ -1064,13 +1191,13 @@ public final class GestureWebHub: @unchecked Sendable {
       const out = document.getElementById('diagOut'); out.textContent = 'Vision OCR 분석 중…';
       const d = await execV1('ocr');
       if(!d.ok){ out.textContent = d.error || '실패'; return; }
-      out.textContent = `OCR (${(d.elapsedMs||0).toFixed(1)}ms):\n` + (d.items||[]).map(i=>`• ${i.text} (${(i.centerX ?? (i.x + i.width*0.5)).toFixed(2)},${(i.centerY ?? (i.y + i.height*0.5)).toFixed(2)})`).join('\n');
+      out.textContent = `OCR (${(d.elapsedMs||0).toFixed(1)}ms):\n` + (d.items||[]).map(i=>`• ${i.text} (${(i.centerX ?? (i.x + i.width*0.5)).toFixed(2)},${(i.centerY ?? (i.y + i.height*0.5)).toFixed(2)})`).join('\\n');
     }
     async function runPS(){
       const out = document.getElementById('diagOut');
       const d = await execV1('ps');
       if(!d.ok){ out.textContent = d.error || '실패'; return; }
-      out.textContent = (d.processes||[]).slice(0,15).map(p=>`${p.pid}  ${p.cpuPercent.toFixed(1)}%  ${p.rssMB.toFixed(0)}MB  ${p.name}`).join('\n');
+      out.textContent = (d.processes||[]).slice(0,15).map(p=>`${p.pid}  ${p.cpuPercent.toFixed(1)}%  ${p.rssMB.toFixed(0)}MB  ${p.name}`).join('\\n');
     }
     async function runProfile(){
       const out = document.getElementById('diagOut'); out.textContent = 'CPU 샘플링 중 (2초)…';
@@ -1078,7 +1205,7 @@ public final class GestureWebHub: @unchecked Sendable {
       if(!d.ok){ out.textContent = d.error || '실패'; return; }
       const blob = new Blob([d.output], {type:'application/json'});
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${d.processName}.speedscope.json`; a.click();
-      out.textContent = `Speedscope 다운로드 완료 (${d.totalSamples} samples)\n` + (d.hotSymbols||[]).slice(0,6).map(s=>`${s.percent}% ${s.symbol}`).join('\n');
+      out.textContent = `Speedscope 다운로드 완료 (${d.totalSamples} samples)\n` + (d.hotSymbols||[]).slice(0,6).map(s=>`${s.percent}% ${s.symbol}`).join('\\n');
     }
     async function addMock(){
       const u = document.getElementById('mockUrl').value.trim(); if(!u) return;

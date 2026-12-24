@@ -131,7 +131,8 @@ func run() throws {
     let leaseToken = takeOption("--lease") ?? ProcessInfo.processInfo.environment["GESTUREHUB_LEASE"].flatMap { $0.isEmpty ? nil : $0 }
     let owner = agentName(takeOption("--owner"))
     let json = takeFlag("--json")
-    let ttl = try double(takeOption("--ttl"))
+    // `serve` reads a lifetime with a unit, such as 30m, itself.
+    let ttl = args.first == "serve" ? nil : try double(takeOption("--ttl"))
     let waitOption = try double(takeOption("--wait"))
     let purpose = takeOption("--purpose")
     let bootFlag = takeFlag("--boot")

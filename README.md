@@ -58,7 +58,7 @@ Add `GestureKit` to your `Package.swift` (requires **macOS 15+** and **Swift 6.2
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/Froloth/GestureKit.git", from: "2.3.0"),
+    .package(url: "https://github.com/Froloth/GestureKit.git", from: "2.3.1"),
 ]
 ```
 
@@ -156,7 +156,7 @@ Register `gesturectl` as an **MCP v2** server (8 action-multiplexed tools: `devi
 claude mcp add gesturekit -- /path/to/gesturectl --owner my-agent mcp
 ```
 
-For Linux, Windows (`.cmd`), WSL, or Docker hosts without local Xcode, use `scripts/gesturectl-remote --url http://<mac-host>:8080 ...` against `gesturectl serve`. Agent workflow references live in [`skills/gesturehub/SKILL.md`](skills/gesturehub/SKILL.md) and runtime verification notes in [`docs/CAPABILITY_LEDGER.md`](docs/CAPABILITY_LEDGER.md).
+For Linux, Windows (`.cmd`), WSL, or Docker hosts without local Xcode, start the hub with `gesturectl serve --lan --token T` and use `scripts/gesturectl-remote --url http://<mac-host>:8080 --token T ...`. A hub without a token accepts only localhost and 127.0.0.1 as its host name. Agent workflow references live in [`skills/gesturehub/SKILL.md`](skills/gesturehub/SKILL.md) and runtime verification notes in [`docs/CAPABILITY_LEDGER.md`](docs/CAPABILITY_LEDGER.md).
 
 ---
 
@@ -166,7 +166,7 @@ For Linux, Windows (`.cmd`), WSL, or Docker hosts without local Xcode, use `scri
 
 ### 왜 독립 패키지로 분리했나요?
 
-- **`unsafeFlags` 완전 제거**: `SimBridge`의 불필요한 `unsafeFlags`를 제거하여 버전 태그 기반 원격 SwiftPM 의존성(`.package(url: "https://github.com/Froloth/GestureKit.git", from: "2.3.0")`)을 즉시 선언할 수 있습니다.
+- **`unsafeFlags` 완전 제거**: `SimBridge`의 불필요한 `unsafeFlags`를 제거하여 버전 태그 기반 원격 SwiftPM 의존성(`.package(url: "https://github.com/Froloth/GestureKit.git", from: "2.3.1")`)을 즉시 선언할 수 있습니다.
 - **macOS 15+ 지원**: macOS 26 전용 API를 사용하는 `GestureHub.app` UI 계층과 분리되어 macOS 15 이상 모든 호스트에서 빌드·실행됩니다(2D/3D 시뮬레이터 화면 뷰와 Metal `ViewInspector` UI가 필요하면 **[GestureStageKit](https://github.com/Froloth/GestureStageKit)** 을 함께 사용하세요).
 - **9개 도메인 라이브러리 분할**: 순수 제스처 수학·설정(`GestureCore`), 런타임 프레임워크 브리지(`SimBridge`), 시뮬레이터 엔진(`SimulatorEngine`), 실기기 제어(`PhysicalDeviceKit`), Safari 없는 웹 인스펙터(`WebInspectorKit`), 다중 에이전트 임대·예산·핸드오프(`SimulatorCoordination`), 0% CPU 프리즈·0.26초 OCR·무프록시 네트워크 모킹(`SimulatorTurbo`), MCP v2 및 라이브 웹 허브(`GestureAutomationServer`), 통합 우산 모듈(`GestureKit`) 중 필요한 타깃만 골라 링크할 수 있습니다.
 - **스크립트 없는 `SimHelper` 자동 빌드**: 앱 번들 밖에서 SwiftPM 라이브러리로만 링크해도 `SimHelperBuilder`가 `Bundle.module`에 내장된 소스로부터 `GestureHubSimHelper`와 `SimNetInterceptor.dylib`를 최초 실행 시 자동 컴파일·서명하여 `~/Library/Caches/GestureKit/`에 캐시합니다.

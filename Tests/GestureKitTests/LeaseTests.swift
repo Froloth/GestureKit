@@ -172,6 +172,8 @@ private func tempStore() -> LeaseStore {
 @Test func protectedDeviceCannotBeLeasedByAgents() throws {
     let store = tempStore()
     try store.protect(udid: "WORK", note: "개인 작업용")
+    for spelling in ["WORK", "work", "Work"] { #expect(store.isProtected(spelling)) }
+    #expect(!store.isProtected("OTHER"))
     #expect(throws: LeaseError.self) {
         try store.acquire(.init(udid: "WORK", owner: "agent-a", ttl: 60))
     }
@@ -202,4 +204,20 @@ private final class OrderLog: @unchecked Sendable {
     private let lock = NSLock()
     private(set) var items: [String] = []
     func append(_ s: String) { lock.lock(); items.append(s); lock.unlock() }
+}
+
+@Test(arguments: [("WORK-A", "work-a"), ("work-a", "WORK-A")])
+func protectionCoversEverySpellingOfALease(_ stored: String, _ requested: String) throws {
+    let store = tempStore()
+    try store.protect(udid: stored, note: "fixture")
+    var refused: DeviceProtection?
+    do {
+        _ = try store.acquire(.init(udid: requested, owner: "agent-a", ttl: 60))
+    } catch LeaseError.protected(let protection) {
+        refused = protection
+    }
+    #expect(refused?.udid == stored)
+    #expect(refused?.note == "fixture")
+    let human = try store.acquire(.init(udid: requested, owner: "me", kind: .human, ttl: 60, ignoreProtection: true))
+    #expect(human.udid == requested)
 }

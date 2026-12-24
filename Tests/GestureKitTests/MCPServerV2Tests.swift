@@ -471,3 +471,49 @@ private func budgetServer(devices: [SimulatorBudgetDevice], claims: [Data?] = []
     #expect(scanned > 50, "scanner found too few files (\(scanned)); root may be wrong: \(root.path)")
     #expect(hits.isEmpty, "\(hits)")
 }
+
+@Test func simulatorInputRangeBoundaries() throws {
+    for value in [-1.0, 0, 3_600] { try SimulatorInputLimits.checkDuration(value) }
+    for value in [3_601.0, .nan, .infinity] {
+        #expect(throws: GestureHubError.self) { try SimulatorInputLimits.checkDuration(value) }
+    }
+    for (value, time) in [(-5.0, 0), (0, 0), (7_200, 7_200), (86_400, 86_400)] as [(Double, UInt64)] {
+        #expect(try SimulatorInputLimits.nanoseconds(value) == time * 1_000_000_000)
+    }
+    for value in [86_401.0, 1e300, .nan, .infinity] {
+        #expect(throws: GestureHubError.self) { try SimulatorInputLimits.nanoseconds(value) }
+    }
+    for (value, count) in [(0.0, 1), (0.4, 1), (-0.5, 1), (2.5, 3), (-2.4, 2), (120_000.4, 120_000), (-120_000, 120_000)] as [(Double, Int)] {
+        #expect(try SimulatorInputLimits.crownSteps(value) == count)
+    }
+    for value in [-120_001.0, 120_000.5, .nan, .infinity, Double(Int.min)] {
+        #expect(throws: GestureHubError.self) { try SimulatorInputLimits.crownSteps(value) }
+    }
+}
+
+@Test func omittedInputValuesReachTheLeaseLookup() {
+    let current = server(), legacy = server(legacy: true)
+    func message(_ server: GestureMCPServer, _ tool: String, _ args: [String: Any]) -> String {
+        GestureMCPServer.compactJSON(call(server, tool, args))
+    }
+    let unused: [Any] = [NSNull(), "", -1]
+    for value in unused {
+        for (target, tool, args) in [
+            (current, "gesture", ["action": "tap", "x": 0.5, "y": 0.5, "seconds": value]),
+            (current, "input", ["action": "button", "button": "home", "hold": value]),
+            (current, "input", ["action": "control", "control": "crown", "value": value]),
+            (legacy, "long_press", ["x": 0.5, "y": 0.5, "seconds": value]),
+            (legacy, "press_button", ["button": "home", "hold": value]),
+            (legacy, "device_control", ["control": "crown", "value": value])
+        ] as [(GestureMCPServer, String, [String: Any])] {
+            #expect(message(target, tool, args).contains("token"))
+        }
+    }
+    // A number that the action does not use is not checked.
+    #expect(message(current, "gesture", ["action": "swipe", "direction": "up", "seconds": 1e18]).contains("token"))
+    #expect(message(current, "inspect", ["action": "compare", "path": "unused.png", "seconds": 1e18]).contains("token"))
+    for (tool, args) in [("long_press", ["seconds": "3601"]), ("device_control", ["control": "crown", "value": "120001"]),
+                         ("press_button", ["hold": "soon"])] {
+        #expect(message(legacy, tool, args).contains("out of range"))
+    }
+}

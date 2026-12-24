@@ -759,11 +759,11 @@ public final class SimulatorNetworkManager: @unchecked Sendable {
         let code = min(599, max(100, status ?? 200))
         let rule = SimulatorNetworkMockRule(url: trimmed, status: code, body: body, latencyMs: latencyMs, fail: fail)
         lock.lock()
+        defer { lock.unlock() }
         var rules = loadMocksUnlocked(udid: udid)
         rules.removeAll { $0.url == trimmed }
         rules.append(rule)
         try saveMocksUnlocked(udid: udid, rules: rules)
-        lock.unlock()
         return rule
     }
 
@@ -893,8 +893,7 @@ public enum SimulatorSavedStates {
         if LeaseStore.shared.isProtected(udid) {
             throw GestureHubError("보호 기기는 상태 스냅샷 저장을 위해 종료할 수 없습니다: \(udid)")
         }
-        let safeName = sanitizeName(name)
-        guard !safeName.isEmpty else { throw GestureHubError("스냅샷 이름이 올바르지 않습니다: \(name)") }
+        let safeName = try checkedName(name)
         guard let dev = hub.devices().first(where: { $0.udid.caseInsensitiveCompare(udid) == .orderedSame }) else {
             throw GestureHubError("시뮬레이터를 찾지 못했습니다: \(udid)")
         }
@@ -955,7 +954,7 @@ public enum SimulatorSavedStates {
                                bootAfter: Bool = false,
                                hub: SimulatorHub,
                                baseDirectory: URL = rootDirectory) throws -> String {
-        let safeName = sanitizeName(name)
+        let safeName = try checkedName(name)
         let srcDir = baseDirectory.appendingPathComponent(safeName, isDirectory: true)
         let metaURL = srcDir.appendingPathComponent("metadata.json")
         let srcData = srcDir.appendingPathComponent("data", isDirectory: true)
@@ -1007,12 +1006,19 @@ public enum SimulatorSavedStates {
     }
 
     public static func delete(name: String, baseDirectory: URL = rootDirectory) throws {
-        let safeName = sanitizeName(name)
+        let safeName = try checkedName(name)
         let dir = baseDirectory.appendingPathComponent(safeName, isDirectory: true)
         guard FileManager.default.fileExists(atPath: dir.path) else {
             throw GestureHubError("삭제할 저장 상태를 찾지 못했습니다: \(safeName)")
         }
         try FileManager.default.removeItem(at: dir)
+    }
+
+    /// A saved state is one folder directly below the base folder.
+    static func checkedName(_ raw: String) throws -> String {
+        let name = sanitizeName(raw)
+        guard !["", ".", ".."].contains(name) else { throw GestureHubError("스냅샷 이름이 올바르지 않습니다: \(raw)") }
+        return name
     }
 
     static func sanitizeName(_ raw: String) -> String {

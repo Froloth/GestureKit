@@ -243,6 +243,7 @@ public final class VisionInput: @unchecked Sendable {
 
     /// 보고 집었다 놓기(탭). hold초 동안 집는다(0.5초 이상이면 길게 누르기).
     public func tap(at point: NPoint, hold: TimeInterval = 0.1) throws {
+        try SimulatorInputLimits.checkDuration(hold)
         defer { releaseIfNeeded() }
         try pinchBegan(at: point)
         Thread.sleep(forTimeInterval: max(0.03, hold))
@@ -252,10 +253,11 @@ public final class VisionInput: @unchecked Sendable {
     /// 보고 집은 채 from에서 to까지 끈다(스크롤·창 이동).
     public func drag(from: NPoint, to: NPoint, duration: TimeInterval = 0.5, easing: Easing = .easeInOut,
                      holdBefore: TimeInterval = 0.25, holdAfter: TimeInterval = 0.15) throws {
+        try SimulatorInputLimits.checkDuration(duration)
         defer { releaseIfNeeded() }
         try pinchBegan(at: from)
         Thread.sleep(forTimeInterval: holdBefore)
-        let steps = max(2, Int(duration * 60))
+        let steps = max(2, Int(max(0, duration) * 60))
         for i in 1...steps {
             let t = easing.apply(Double(i) / Double(steps))
             try pinchMoved(to: from.lerp(to: to, t))
@@ -267,10 +269,11 @@ public final class VisionInput: @unchecked Sendable {
 
     /// 양손 핀치로 확대·축소(scale)와 회전(rotation도)을 한다.
     public func zoom(at point: NPoint, scale: Double, rotation: Double = 0, duration: TimeInterval = 0.6) throws {
+        try SimulatorInputLimits.checkDuration(duration)
         defer { releaseIfNeeded() }
         try pinchBegan(at: point, twoHanded: true)
         Thread.sleep(forTimeInterval: 0.05)
-        let steps = max(2, Int(duration * 60))
+        let steps = max(2, Int(max(0, duration) * 60))
         for i in 1...steps {
             let t = Easing.easeInOut.apply(Double(i) / Double(steps))
             try twoHandMoved(scale: 1 + (scale - 1) * t, rotation: rotation * t)
