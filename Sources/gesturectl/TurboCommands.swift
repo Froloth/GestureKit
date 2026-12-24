@@ -560,10 +560,12 @@ func runTurboServiceCommand(_ command: String,
             var respData: Data?
             URLSession.shared.dataTask(with: req) { d, _, _ in respData = d; sem.signal() }.resume()
             _ = sem.wait(timeout: .now() + 5)
-            guard let data = respData,
-                  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                  (obj["ok"] as? Bool) == true else {
-                throw CLIError(description: "실행 중인 웹 허브(포트 \(port))에 연결하지 못했습니다. 먼저 `gesturectl serve`를 실행하세요.")
+            guard let data = respData else {
+                throw GestureHubError("실행 중인 웹 허브(포트 \(port))에 연결하지 못했습니다. 먼저 `gesturectl serve`를 실행하세요.")
+            }
+            let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            guard (obj["ok"] as? Bool) == true else {
+                throw GestureHubError(obj["error"] as? String ?? "포트 \(port)의 응답을 읽지 못했습니다. GestureHub 웹 허브가 맞는지 확인하세요.")
             }
             if json {
                 printJSON(obj)
