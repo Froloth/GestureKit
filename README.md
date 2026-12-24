@@ -156,7 +156,7 @@ Register `gesturectl` as an **MCP v2** server (8 action-multiplexed tools: `devi
 claude mcp add gesturekit -- /path/to/gesturectl --owner my-agent mcp
 ```
 
-For Linux, Windows (`.cmd`), WSL, or Docker hosts without local Xcode, use `scripts/gesturectl-remote --url http://<mac-host>:8080 ...` against `gesturectl serve`. Agent workflow references live in [`skills/gesturehub/SKILL.md`](skills/gesturehub/SKILL.md) and runtime verification notes in [`docs/CAPABILITY_LEDGER.md`](docs/CAPABILITY_LEDGER.md).
+For Linux, Windows (`.cmd`), WSL, or Docker hosts without local Xcode, start the hub with `gesturectl serve --lan --token T` and use `scripts/gesturectl-remote --url http://<mac-host>:8080 --token T ...`. A hub without a token accepts only localhost and 127.0.0.1 as its host name. Agent workflow references live in [`skills/gesturehub/SKILL.md`](skills/gesturehub/SKILL.md) and runtime verification notes in [`docs/CAPABILITY_LEDGER.md`](docs/CAPABILITY_LEDGER.md).
 
 ---
 
