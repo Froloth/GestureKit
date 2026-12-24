@@ -837,6 +837,11 @@ public final class GestureWebHub: @unchecked Sendable {
             sendJSON(conn, status: 400, ["ok": false, "error": Self.unknownTarget])
             return
         }
+        // A share link never changes a protected simulator, also not its power state.
+        if case .scoped = scope, isProtected(udid) {
+            sendJSON(conn, status: 403, ["ok": false, "error": "Protected device"])
+            return
+        }
         do {
             switch op {
             case "boot":

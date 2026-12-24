@@ -104,3 +104,17 @@ private func hubCode(_ hub: GestureWebHub, _ token: String, _ path: String, _ bo
         #expect(try await hubCode(hub, "fixture", "/api/action", ["op": "none", "udid": target]) == 400)
     }
 }
+
+@Test(arguments: ["boot", "shutdown", "restart", "freeze", "thaw"])
+func shareLinksLeaveProtectedSimulatorsAlone(_ op: String) async throws {
+    let hub = GestureWebHub(), device = HubFixtureDevice()
+    hub.inventory = { [device] }
+    // Every simulator is protected here, so no lifecycle command can start.
+    hub.isProtected = { _ in true }
+    try hub.start(port: 0, token: "fixture")
+    defer { hub.stop() }
+    for target in [nil, device.id] {
+        let link = try hub.createScopedLink(udid: target, allowControl: true)
+        #expect(try await hubCode(hub, link.token, "/api/action", ["op": op, "udid": device.id]) == 403)
+    }
+}
