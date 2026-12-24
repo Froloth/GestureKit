@@ -1146,13 +1146,13 @@ public final class GestureWebHub: @unchecked Sendable {
       const out = document.getElementById('diagOut'); out.textContent = 'Vision OCR 분석 중…';
       const d = await execV1('ocr');
       if(!d.ok){ out.textContent = d.error || '실패'; return; }
-      out.textContent = `OCR (${(d.elapsedMs||0).toFixed(1)}ms):\n` + (d.items||[]).map(i=>`• ${i.text} (${(i.centerX ?? (i.x + i.width*0.5)).toFixed(2)},${(i.centerY ?? (i.y + i.height*0.5)).toFixed(2)})`).join('\n');
+      out.textContent = `OCR (${(d.elapsedMs||0).toFixed(1)}ms):\n` + (d.items||[]).map(i=>`• ${i.text} (${(i.centerX ?? (i.x + i.width*0.5)).toFixed(2)},${(i.centerY ?? (i.y + i.height*0.5)).toFixed(2)})`).join('\\n');
     }
     async function runPS(){
       const out = document.getElementById('diagOut');
       const d = await execV1('ps');
       if(!d.ok){ out.textContent = d.error || '실패'; return; }
-      out.textContent = (d.processes||[]).slice(0,15).map(p=>`${p.pid}  ${p.cpuPercent.toFixed(1)}%  ${p.rssMB.toFixed(0)}MB  ${p.name}`).join('\n');
+      out.textContent = (d.processes||[]).slice(0,15).map(p=>`${p.pid}  ${p.cpuPercent.toFixed(1)}%  ${p.rssMB.toFixed(0)}MB  ${p.name}`).join('\\n');
     }
     async function runProfile(){
       const out = document.getElementById('diagOut'); out.textContent = 'CPU 샘플링 중 (2초)…';
@@ -1160,7 +1160,7 @@ public final class GestureWebHub: @unchecked Sendable {
       if(!d.ok){ out.textContent = d.error || '실패'; return; }
       const blob = new Blob([d.output], {type:'application/json'});
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `${d.processName}.speedscope.json`; a.click();
-      out.textContent = `Speedscope 다운로드 완료 (${d.totalSamples} samples)\n` + (d.hotSymbols||[]).slice(0,6).map(s=>`${s.percent}% ${s.symbol}`).join('\n');
+      out.textContent = `Speedscope 다운로드 완료 (${d.totalSamples} samples)\n` + (d.hotSymbols||[]).slice(0,6).map(s=>`${s.percent}% ${s.symbol}`).join('\\n');
     }
     async function addMock(){
       const u = document.getElementById('mockUrl').value.trim(); if(!u) return;
