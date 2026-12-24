@@ -27,3 +27,35 @@ import Testing
         }
     }
 }
+
+@Test func hubPageShowsDeviceNamesAsText() async throws {
+    let hub = GestureWebHub()
+    let status = try hub.start(port: 0)
+    defer { hub.stop() }
+    let (data, _) = try await URLSession.shared.data(from: #require(URL(string: status.localURL)))
+    let html = String(decoding: data, as: UTF8.self)
+    let open = try #require(html.range(of: "<script>")), close = try #require(html.range(of: "</script>"))
+    let context = try #require(JSContext())
+    // A small document that records text and markup separately.
+    context.evaluateScript("""
+    var markup = [], nodes = {};
+    function element() {
+      return { style: {}, dataset: {}, kids: [], textContent: '',
+        set innerHTML(v) { markup.push(v); this.kids = []; },
+        append(...k) { this.kids.push(...k); }, prepend(...k) { this.kids.unshift(...k); }, appendChild(k) { this.kids.push(k); } };
+    }
+    var document = { createElement: element, getElementById: id => nodes[id] = nodes[id] || element() };
+    var location = { search: '' }, setInterval = () => 0, setTimeout = () => 0;
+    function URLSearchParams() { this.get = () => null; }
+    var fixture = { ok: true, runningCount: 0, totalMemory: '0 MB', devices: [
+      { udid: 'A', name: 'Phone <b title="x">bold</b>', runtime: 'iOS <i>', booted: false } ] };
+    var fetch = async () => ({ ok: true, json: async () => fixture });
+    """)
+    context.evaluateScript(String(html[open.upperBound..<close.lowerBound]))
+    #expect(context.exception == nil)
+    let row = "nodes.devs.kids[0]"
+    #expect(context.evaluateScript("nodes.devs.kids.length")?.toInt32() == 1)
+    #expect(context.evaluateScript("markup.some(m => m.includes('<b') || m.includes('<i>'))")?.toBool() == false)
+    #expect(context.evaluateScript(row + ".kids[0].textContent")?.toString() == #"Phone <b title="x">bold</b>"#)
+    #expect(context.evaluateScript(row + ".kids[1].textContent")?.toString() == "iOS <i>")
+}

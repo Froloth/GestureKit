@@ -1123,7 +1123,13 @@ public final class GestureWebHub: @unchecked Sendable {
         const el = document.createElement('div');
         el.className = 'dev-item' + (x.udid===cur?' active':'');
         const dot = x.frozen ? 'ice' : (x.booted ? 'on' : '');
-        el.innerHTML = `<span><span class="dot ${dot}"></span>${x.name}</span><span style="color:var(--muted);font-size:11px">${x.booted?x.memoryLabel:x.runtime}</span>`;
+        const label = document.createElement('span'), mark = document.createElement('span'), info = document.createElement('span');
+        mark.className = 'dot ' + dot;
+        label.textContent = x.name;
+        label.prepend(mark);
+        info.style.cssText = 'color:var(--muted);font-size:11px';
+        info.textContent = x.booted ? x.memoryLabel : x.runtime;
+        el.append(label, info);
         el.onclick = ()=>{ cur = x.udid; if(!x.booted) act('boot'); loadDevs(); };
         box.appendChild(el);
       }
