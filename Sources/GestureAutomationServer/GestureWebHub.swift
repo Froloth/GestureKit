@@ -109,8 +109,9 @@ public final class GestureWebHub: @unchecked Sendable {
                 break
             }
         }
-        newListener.newConnectionHandler = { [weak self] conn in
-            self?.handleConnection(conn)
+        newListener.newConnectionHandler = { [weak self, weak newListener] conn in
+            guard let self, let newListener else { conn.cancel(); return }
+            self.handleConnection(conn, from: newListener)
         }
         newListener.start(queue: serverQueue)
         _ = ready.wait(timeout: .now() + 3.0)
@@ -256,14 +257,14 @@ public final class GestureWebHub: @unchecked Sendable {
 
     // MARK: - HTTP Connection Handling
 
-    private func handleConnection(_ conn: NWConnection) {
+    private func handleConnection(_ conn: NWConnection, from source: NWListener) {
         conn.start(queue: serverQueue)
-        readHTTPRequest(conn: conn, buffer: Data())
+        readHTTPRequest(conn: conn, from: source, buffer: Data())
     }
 
-    private func readHTTPRequest(conn: NWConnection, buffer: Data) {
-        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] chunk, _, isComplete, error in
-            guard let self else { conn.cancel(); return }
+    private func readHTTPRequest(conn: NWConnection, from source: NWListener, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak source] chunk, _, isComplete, error in
+            guard let self, let source else { conn.cancel(); return }
             var acc = buffer
             if let chunk { acc.append(chunk) }
             if let headerEnd = acc.range(of: Data("\r\n\r\n".utf8)) {
@@ -276,7 +277,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 let bodyStart = headerEnd.upperBound
                 if acc.count - bodyStart >= contentLength {
                     let body = acc.subdata(in: bodyStart..<(bodyStart + contentLength))
-                    self.dispatchHTTP(conn: conn, header: headerStr, body: body)
+                    self.dispatchHTTP(conn: conn, from: source, header: headerStr, body: body)
                     return
                 }
             } else if acc.count > 65_536 + 3 {
@@ -287,7 +288,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 conn.cancel()
                 return
             }
-            self.readHTTPRequest(conn: conn, buffer: acc)
+            self.readHTTPRequest(conn: conn, from: source, buffer: acc)
         }
     }
 
@@ -323,7 +324,14 @@ public final class GestureWebHub: @unchecked Sendable {
         return origin == "http://" + host || origin == "https://" + host
     }
 
-    private func dispatchHTTP(conn: NWConnection, header: String, body: Data) {
+    private func dispatchHTTP(conn: NWConnection, from source: NWListener, header: String, body: Data) {
+        // One lock for both reads: a request belongs to the hub that accepted its connection.
+        lock.lock()
+        let isCurrent = listener === source
+        let st = currentStatus
+        lock.unlock()
+        guard isCurrent else { conn.cancel(); return }
+
         let lines = header.split(separator: "\r\n")
         guard let first = lines.first else { conn.cancel(); return }
         let reqParts = first.split(separator: " ")
@@ -339,7 +347,6 @@ public final class GestureWebHub: @unchecked Sendable {
         let query = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
 
         // 헤더 파싱 및 토큰/공유 링크 권한 검증
-        let st = self.status
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
             let kv = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
