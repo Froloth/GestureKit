@@ -253,17 +253,22 @@ public final class GestureWebHub: @unchecked Sendable {
             if let chunk { acc.append(chunk) }
             if let headerEnd = acc.range(of: Data("\r\n\r\n".utf8)) {
                 let headerData = acc[..<headerEnd.lowerBound]
-                let headerStr = String(data: headerData, encoding: .utf8) ?? ""
-                let contentLength = Self.parseContentLength(headerStr)
+                guard headerData.count <= 65_536, let headerStr = String(data: headerData, encoding: .utf8),
+                      let contentLength = Self.parseContentLength(headerStr) else {
+                    self.sendJSON(conn, status: 400, ["ok": false, "error": "Invalid HTTP headers"])
+                    return
+                }
                 let bodyStart = headerEnd.upperBound
-                let receivedBody = acc.count - bodyStart
-                if receivedBody >= contentLength || isComplete || acc.count > 4_000_000 {
-                    let body = acc.subdata(in: bodyStart..<min(acc.count, bodyStart + contentLength))
+                if acc.count - bodyStart >= contentLength {
+                    let body = acc.subdata(in: bodyStart..<(bodyStart + contentLength))
                     self.dispatchHTTP(conn: conn, header: headerStr, body: body)
                     return
                 }
+            } else if acc.count > 65_536 + 3 {
+                self.sendJSON(conn, status: 400, ["ok": false, "error": "Invalid HTTP headers"])
+                return
             }
-            if isComplete || error != nil || acc.count > 4_000_000 {
+            if isComplete || error != nil {
                 conn.cancel()
                 return
             }
@@ -271,14 +276,23 @@ public final class GestureWebHub: @unchecked Sendable {
         }
     }
 
-    private static func parseContentLength(_ header: String) -> Int {
-        for line in header.split(separator: "\r\n") {
-            let parts = line.split(separator: ":", maxSplits: 1)
-            if parts.count == 2 && parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
-                return max(0, min(4_000_000, Int(parts[1].trimmingCharacters(in: .whitespaces)) ?? 0))
+    static func parseContentLength(_ header: String) -> Int? {
+        var length: Int?
+        for line in header.split(separator: "\r\n").dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty,
+                  parts[0].utf8.allSatisfy({ (33...126).contains($0) }),
+                  parts[1].utf8.allSatisfy({ $0 == 9 || ($0 >= 32 && $0 != 127) }) else { return nil }
+            let name = parts[0].lowercased()
+            guard name != "transfer-encoding" else { return nil }
+            if name == "content-length" {
+                let value = parts[1].trimmingCharacters(in: .whitespaces)
+                guard length == nil, value.utf8.allSatisfy({ (48...57).contains($0) }),
+                      let count = Int(value), count <= 4_000_000 else { return nil }
+                length = count
             }
         }
-        return 0
+        return length ?? 0
     }
 
     private func dispatchHTTP(conn: NWConnection, header: String, body: Data) {
@@ -289,12 +303,12 @@ public final class GestureWebHub: @unchecked Sendable {
         let method = String(reqParts[0])
         let rawTarget = String(reqParts[1])
 
-        guard let comps = URLComponents(string: "http://localhost" + rawTarget) else {
+        guard rawTarget.hasPrefix("/"), let comps = URLComponents(string: "http://localhost" + rawTarget) else {
             sendJSON(conn, status: 400, ["ok": false, "error": "Bad URL"])
             return
         }
         let path = comps.path
-        let query = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        let query = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
 
         // 헤더 파싱 및 토큰/공유 링크 권한 검증
         var headers: [String: String] = [:]
@@ -831,7 +845,7 @@ public final class GestureWebHub: @unchecked Sendable {
     }
 
     private func sendJSON(_ conn: NWConnection, status: Int, _ obj: [String: Any]) {
-        let data = (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{}".utf8)
+        let data = (JSONSerialization.isValidJSONObject(obj) ? try? JSONSerialization.data(withJSONObject: obj) : nil) ?? Data("{}".utf8)
         let statusText = status == 200 ? "OK" : (status == 401 ? "Unauthorized" : "Error")
         let hdr = [
             "HTTP/1.1 \(status) \(statusText)",
