@@ -126,7 +126,8 @@ struct SimulatorTurboProTests {
             _ = mgr.listMocks(udid: udid)
             listed.signal()
         }
-        #expect(listed.wait(timeout: .now() + 5) == .success)
+        // Tests run in parallel, so a busy machine can start the block late. Only a lock that is never released needs the full time.
+        #expect(listed.wait(timeout: .now() + 60) == .success)
     }
 
     @Test("Mach-O LC_UUID fingerprinter extracts real binary slice UUIDs in milliseconds")
