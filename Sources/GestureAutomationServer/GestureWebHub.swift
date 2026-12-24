@@ -177,10 +177,21 @@ public final class GestureWebHub: @unchecked Sendable {
 
     /// 만료 시간(TTL)과 읽기 전용/조작 권한, 특정 기기 범위를 지정한 공유 링크를 발급한다.
     public func createScopedLink(udid: String? = nil, allowControl: Bool = false, ttlSeconds: TimeInterval = 1800) throws -> ScopedLink {
-        let st = self.status
-        guard st.running else {
-            throw GestureHubError("웹 허브가 실행 중이 아닙니다 (먼저 gesturectl serve 또는 GUI 웹 허브를 켜세요)")
-        }
+        lock.lock()
+        let source = listener
+        lock.unlock()
+        return try createScopedLink(udid: udid, allowControl: allowControl, ttlSeconds: ttlSeconds, for: source)
+    }
+
+    /// The link belongs to `source`, the listener that authorized the request. If that listener has ended, there is no link.
+    private func createScopedLink(udid: String?, allowControl: Bool, ttlSeconds: TimeInterval,
+                                  for source: NWListener?) throws -> ScopedLink {
+        let ended = GestureHubError("웹 허브가 실행 중이 아닙니다 (먼저 gesturectl serve 또는 GUI 웹 허브를 켜세요)")
+        lock.lock()
+        let isCurrent = listener === source
+        let st = currentStatus
+        lock.unlock()
+        guard isCurrent, st.running else { throw ended }
         let udid = try udid.flatMap { $0.isEmpty ? nil : try resolveUDID($0) }
         let tok = "ghs_" + Self.generateToken()
         let exp = Date().addingTimeInterval(max(30, min(86400 * 7, ttlSeconds)))
@@ -191,8 +202,9 @@ public final class GestureWebHub: @unchecked Sendable {
         let link = ScopedLink(token: tok, udid: udid, allowControl: allowControl,
                               expiresAt: exp, localURL: localURL, lanURL: lanURL)
         lock.lock()
+        defer { lock.unlock() }
+        guard listener === source else { throw ended }
         scopedLinks[tok] = link
-        lock.unlock()
         return link
     }
 
@@ -432,7 +444,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 sendJSON(conn, status: 403, ["ok": false, "error": "Full access required to issue share links"])
                 return
             }
-            handleCreateLink(conn, body: body)
+            handleCreateLink(conn, from: source, body: body)
         case ("POST", "/api/mcp"):
             guard case .full = authScope else {
                 sendJSON(conn, status: 403, ["ok": false, "error": "Full access required for MCP"])
@@ -560,7 +572,7 @@ public final class GestureWebHub: @unchecked Sendable {
         }
     }
 
-    private func handleCreateLink(_ conn: NWConnection, body: Data) {
+    private func handleCreateLink(_ conn: NWConnection, from source: NWListener, body: Data) {
         struct Options: Decodable {
             let udid: String?
             let control: Bool?
@@ -573,7 +585,7 @@ public final class GestureWebHub: @unchecked Sendable {
         }
         do {
             let link = try createScopedLink(udid: options.udid, allowControl: options.control ?? false,
-                                            ttlSeconds: Self.parseTTL(options.ttl))
+                                            ttlSeconds: Self.parseTTL(options.ttl), for: source)
             sendJSON(conn, status: 200, [
                 "ok": true,
                 "token": link.token,

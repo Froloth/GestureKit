@@ -51,3 +51,31 @@ func hubConnectionsEndWithTheirListener(_ scenario: String) async throws {
     let reply = String(decoding: bytes.prefix(max(0, n)), as: UTF8.self)
     #expect(n == 0 || reset, "Expected a closed connection, got \(reply)")
 }
+
+@Test func linksEndWithTheListenerThatAuthorizedThem() async throws {
+    let hub = GestureWebHub(), device = HubFixtureDevice()
+    try hub.start(port: 0, token: "first")
+    defer { hub.stop() }
+    // The name lookup runs between the authorization and the moment when the link is stored.
+    hub.inventory = {
+        hub.inventory = { [device] }
+        _ = try? hub.start(port: 0, token: "second")
+        return [device]
+    }
+    let link = try? hub.createScopedLink(udid: device.id)
+    #expect(link == nil)
+    #expect(try hub.createScopedLink(udid: device.id).udid == device.id)
+
+    hub.inventory = {
+        hub.stop()
+        return [device]
+    }
+    var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(hub.status.port)/api/link")))
+    request.httpMethod = "POST"
+    request.setValue("second", forHTTPHeaderField: "X-GestureHub-Token")
+    request.httpBody = Data(#"{"udid":"SOME-UDID"}"#.utf8)
+    let (data, response) = try await URLSession.shared.data(for: request)
+    #expect((response as? HTTPURLResponse)?.statusCode == 400)
+    let issued = String(decoding: data, as: UTF8.self).contains("ghs_")
+    #expect(!issued)
+}
