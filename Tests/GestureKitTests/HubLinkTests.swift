@@ -40,9 +40,11 @@ final class HubFixtureDevice: GHSimDeviceInfo {
     var id = "SOME-UDID"
     var label = "Fixture"
     var booted = false
+    var runtime = "iOS"
     override var udid: String { id }
     override var name: String { label }
     override var isBooted: Bool { booted }
+    override var runtimeName: String { runtime }
 }
 
 @Test func scopedLinkBindsTheResolvedIdentifier() throws {
@@ -82,4 +84,19 @@ func linkLifetimeIsFinite(_ seconds: Double) throws {
     defer { hub.stop() }
     let left = try hub.createScopedLink(ttlSeconds: seconds).expiresAt.timeIntervalSinceNow
     #expect(left > 1_790 && left <= 1_800)
+}
+
+@Test func namesSkipSimulatorsWithoutARuntime() throws {
+    let hub = GestureWebHub()
+    let first = HubFixtureDevice(), second = HubFixtureDevice()
+    second.id = "OTHER-UDID"
+    second.runtime = ""
+    hub.inventory = { [first, second] }
+    #expect((try? hub.resolveUDID("fixture")) == first.id)
+    #expect((try? hub.resolveUDID("other-udid")) == second.id)
+    second.booted = true
+    #expect((try? hub.resolveUDID("fixture")) == nil)
+    #expect((try? hub.resolveUDID("fixture", preferBooted: true)) == second.id)
+    (second.booted, first.runtime) = (false, "")
+    #expect((try? hub.resolveUDID("fixture")) == nil)
 }

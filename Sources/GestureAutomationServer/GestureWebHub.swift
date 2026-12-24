@@ -161,13 +161,16 @@ public final class GestureWebHub: @unchecked Sendable {
     var inventory: (() -> [GHSimDeviceInfo])?
     var isProtected: (String) -> Bool = { LeaseStore.shared.isProtected($0) }
 
+    /// A name never selects a simulator whose runtime is missing, unless it is booted. An exact UDID does.
     /// `preferBooted` accepts a shared name when exactly one simulator with that name is booted.
     func resolveUDID(_ value: String, preferBooted: Bool = false) throws -> String {
         let devices = try inventory?() ?? ensureHub().devices()
         if let exact = devices.first(where: { $0.udid.caseInsensitiveCompare(value) == .orderedSame }) {
             return exact.udid
         }
-        var matches = devices.filter { $0.name.caseInsensitiveCompare(value) == .orderedSame }
+        var matches = devices.filter {
+            $0.name.caseInsensitiveCompare(value) == .orderedSame && ($0.isBooted || !$0.runtimeName.isEmpty)
+        }
         if preferBooted, matches.count > 1 { matches = matches.filter(\.isBooted) }
         guard matches.count == 1 else {
             throw GestureHubError(Self.unknownTarget)
