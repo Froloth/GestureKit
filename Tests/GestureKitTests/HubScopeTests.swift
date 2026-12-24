@@ -10,7 +10,7 @@ import Testing
     #expect(!GestureWebHub.requiresFleetAccess("net_mock_list"))
 }
 
-@Test func deviceLinkAuthorizesOnlyItsTarget() async throws {
+@Test(.needsSimulatorKit) func deviceLinkAuthorizesOnlyItsTarget() async throws {
     let hub = GestureWebHub()
     let first = HubFixtureDevice(), second = HubFixtureDevice()
     second.id = "OTHER-UDID"
@@ -53,7 +53,7 @@ private func hubCode(_ hub: GestureWebHub, _ token: String, _ path: String, _ bo
     return try #require(response as? HTTPURLResponse).statusCode
 }
 
-@Test func sharedNameSelectsTheBootedSimulator() async throws {
+@Test(.needsSimulatorKit) func sharedNameSelectsTheBootedSimulator() async throws {
     let hub = GestureWebHub()
     let first = HubFixtureDevice(), second = HubFixtureDevice()
     second.id = "OTHER-UDID"
@@ -74,7 +74,7 @@ private func hubCode(_ hub: GestureWebHub, _ token: String, _ path: String, _ bo
     #expect(try hub.resolveUDID("fixture", preferBooted: true) == second.id)
 }
 
-@Test func omittedTargetMayBeNull() async throws {
+@Test(.needsSimulatorKit) func omittedTargetMayBeNull() async throws {
     let hub = GestureWebHub()
     let device = HubFixtureDevice()
     hub.inventory = { [device] }

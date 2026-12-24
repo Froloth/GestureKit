@@ -5,7 +5,7 @@ import Testing
 @testable import SimulatorEngine
 @testable import SimulatorTurbo
 
-@Test(arguments: ["", " ", ".", ".."])
+@Test(.needsSimulatorKit, arguments: ["", " ", ".", ".."])
 func savedStatesNeedAName(_ name: String) throws {
     let fm = FileManager.default
     let parent = fm.temporaryDirectory.appendingPathComponent("saved-names-\(UUID().uuidString)", isDirectory: true)
