@@ -589,17 +589,21 @@ public final class GestureWebHub: @unchecked Sendable {
         }
     }
 
+    static func requiresFleetAccess(_ command: String) -> Bool {
+        ["telemetry", "frozen", "pairs", "fidelity"].contains(command)
+            || command.hasPrefix("saved_") || command.hasPrefix("pool_")
+    }
+
     private func handleRemoteExec(_ conn: NWConnection, body: Data, scope: AuthScope) {
         guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               let cmd = json["cmd"] as? String else {
             sendJSON(conn, status: 400, ["ok": false, "error": "Missing cmd"])
             return
         }
-        guard let h = try? ensureHub() else {
-            sendJSON(conn, status: 500, ["ok": false, "error": "SimulatorHub unavailable"])
+        if case .scoped(.some, _) = scope, Self.requiresFleetAccess(cmd) {
+            sendJSON(conn, status: 403, ["ok": false, "error": "This command requires access to all simulators."])
             return
         }
-
         let readOnlyCmds: Set<String> = ["devices", "telemetry", "frozen", "ocr", "ax", "ax_audit", "ps", "net_log", "net_mock_list", "saved_list", "pool_status", "pairs"]
         let needsControl = !readOnlyCmds.contains(cmd)
         if case .scoped(_, let allowControl) = scope, needsControl && !allowControl {
@@ -607,17 +611,25 @@ public final class GestureWebHub: @unchecked Sendable {
             return
         }
 
+        guard let h = try? ensureHub() else {
+            sendJSON(conn, status: 500, ["ok": false, "error": "SimulatorHub unavailable"])
+            return
+        }
+
+        enum TargetError: Error { case outsideScope, invalid }
         func targetUDID(requireBooted: Bool = true) throws -> String {
-            if let raw = json["udid"] as? String, !raw.isEmpty {
-                if let hit = h.devices().first(where: { $0.udid.caseInsensitiveCompare(raw) == .orderedSame || $0.name.caseInsensitiveCompare(raw) == .orderedSame }) {
-                    if let denied = checkDeviceAllowed(hit.udid, scope: scope, needsControl: needsControl) {
-                        throw GestureHubError(denied)
-                    }
-                    return hit.udid
+            let raw = json["udid"] as? String
+            if json["udid"] != nil && raw == nil { throw TargetError.invalid }
+            if case .scoped(let id?, _) = scope {
+                if let raw, !raw.isEmpty {
+                    guard let resolved = try? resolveUDID(raw), resolved == id else { throw TargetError.outsideScope }
                 }
-                return raw
+                return id
             }
-            if case .scoped(let allowedUDID?, _) = scope { return allowedUDID }
+            if let raw, !raw.isEmpty {
+                guard let resolved = try? resolveUDID(raw) else { throw TargetError.invalid }
+                return resolved
+            }
             if requireBooted, let first = h.bootedDevices().first(where: { !LeaseStore.shared.isProtected($0.udid) }) ?? h.bootedDevices().first {
                 return first.udid
             }
@@ -775,6 +787,10 @@ public final class GestureWebHub: @unchecked Sendable {
             default:
                 sendJSON(conn, status: 400, ["ok": false, "error": "Unknown remote cmd: \(cmd)"])
             }
+        } catch TargetError.outsideScope {
+            sendJSON(conn, status: 403, ["ok": false, "error": "Device outside share link scope"])
+        } catch TargetError.invalid {
+            sendJSON(conn, status: 400, ["ok": false, "error": "Expected a simulator UDID or a unique simulator name."])
         } catch {
             sendJSON(conn, status: 500, ["ok": false, "error": error.localizedDescription])
         }
