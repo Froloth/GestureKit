@@ -207,7 +207,8 @@ public final class GestureWebHub: @unchecked Sendable {
         else if low.hasSuffix("m") { mult = 60; numPart = low.dropLast() }
         else if low.hasSuffix("s") { mult = 1; numPart = low.dropLast() }
         else { return 1800 }
-        return max(30, (Double(numPart) ?? 30) * mult)
+        guard let number = Double(numPart.trimmingCharacters(in: .whitespaces)) else { return 1800 }
+        return max(30, number * mult)
     }
 
     private func mcpServer(owner: String) -> GestureMCPServer {

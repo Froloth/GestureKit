@@ -65,3 +65,11 @@ final class HubFixtureDevice: GHSimDeviceInfo {
     let exact = try hub.createScopedLink(udid: first.id.lowercased())
     #expect(exact.udid == first.id)
 }
+
+@Test func linkLifetimeReadsNumberAndUnit() {
+    for (text, seconds) in [("30m", 1_800), ("1 h", 3_600), (" 2 d ", 172_800), ("90", 90), ("45s", 45), ("5s", 30),
+                            ("expired", 1_800), ("m", 1_800), ("later", 1_800), ("", 1_800)] as [(String, Double)] {
+        #expect(GestureWebHub.parseTTL(text) == seconds)
+    }
+    #expect(GestureWebHub.parseTTL(nil) == 1_800)
+}
