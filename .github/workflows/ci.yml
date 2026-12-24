@@ -25,7 +25,7 @@ jobs:
           swift --version
 
       - name: Test GestureKit (9 modules + gesturectl)
-        run: swift test
+        run: swift test --no-parallel
 
       - name: Build SimHelper
         run: zsh SimHelper/build.sh
