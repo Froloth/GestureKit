@@ -156,16 +156,21 @@ public final class GestureWebHub: @unchecked Sendable {
         old?.cancel()
     }
 
-    var inventory: (() -> [GHSimDeviceInfo])?
+    private static let unknownTarget = "Expected a simulator UDID or a unique simulator name."
 
-    private func resolveUDID(_ value: String) throws -> String {
+    var inventory: (() -> [GHSimDeviceInfo])?
+    var isProtected: (String) -> Bool = { LeaseStore.shared.isProtected($0) }
+
+    /// `preferBooted` accepts a shared name when exactly one simulator with that name is booted.
+    func resolveUDID(_ value: String, preferBooted: Bool = false) throws -> String {
         let devices = try inventory?() ?? ensureHub().devices()
         if let exact = devices.first(where: { $0.udid.caseInsensitiveCompare(value) == .orderedSame }) {
             return exact.udid
         }
-        let matches = devices.filter { $0.name.caseInsensitiveCompare(value) == .orderedSame }
+        var matches = devices.filter { $0.name.caseInsensitiveCompare(value) == .orderedSame }
+        if preferBooted, matches.count > 1 { matches = matches.filter(\.isBooted) }
         guard matches.count == 1 else {
-            throw GestureHubError("Expected a simulator UDID or a unique simulator name.")
+            throw GestureHubError(Self.unknownTarget)
         }
         return matches[0].udid
     }
@@ -241,6 +246,7 @@ public final class GestureWebHub: @unchecked Sendable {
     }
 
     private func controller(for udid: String) throws -> DeviceController {
+        let udid = udid.uppercased()
         lock.lock()
         if let cached = controllers[udid], cached.session.isBooted {
             lock.unlock()
@@ -626,7 +632,7 @@ public final class GestureWebHub: @unchecked Sendable {
         enum TargetError: Error { case outsideScope, invalid }
         func targetUDID(requireBooted: Bool = true) throws -> String {
             let raw = json["udid"] as? String
-            if json["udid"] != nil && raw == nil { throw TargetError.invalid }
+            if let value = json["udid"], !(value is NSNull), raw == nil { throw TargetError.invalid }
             if case .scoped(let id?, _) = scope {
                 if let raw, !raw.isEmpty {
                     guard let resolved = try? resolveUDID(raw), resolved == id else { throw TargetError.outsideScope }
@@ -634,7 +640,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 return id
             }
             if let raw, !raw.isEmpty {
-                guard let resolved = try? resolveUDID(raw) else { throw TargetError.invalid }
+                guard let resolved = try? resolveUDID(raw, preferBooted: true) else { throw TargetError.invalid }
                 return resolved
             }
             if requireBooted, let first = h.bootedDevices().first(where: { !LeaseStore.shared.isProtected($0.udid) }) ?? h.bootedDevices().first {
@@ -797,7 +803,7 @@ public final class GestureWebHub: @unchecked Sendable {
         } catch TargetError.outsideScope {
             sendJSON(conn, status: 403, ["ok": false, "error": "Device outside share link scope"])
         } catch TargetError.invalid {
-            sendJSON(conn, status: 400, ["ok": false, "error": "Expected a simulator UDID or a unique simulator name."])
+            sendJSON(conn, status: 400, ["ok": false, "error": Self.unknownTarget])
         } catch {
             sendJSON(conn, status: 500, ["ok": false, "error": error.localizedDescription])
         }
@@ -805,13 +811,17 @@ public final class GestureWebHub: @unchecked Sendable {
 
     private func handleAction(_ conn: NWConnection, body: Data, scope: AuthScope) {
         guard let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
-              let udid = json["udid"] as? String, !udid.isEmpty,
+              let raw = json["udid"] as? String, !raw.isEmpty,
               let op = json["op"] as? String else {
             sendJSON(conn, status: 400, ["ok": false, "error": "Invalid JSON body"])
             return
         }
-        if let denied = checkDeviceAllowed(udid, scope: scope, needsControl: true) {
+        if let denied = checkDeviceAllowed(raw, scope: scope, needsControl: true) {
             sendJSON(conn, status: 403, ["ok": false, "error": denied])
+            return
+        }
+        guard let udid = try? resolveUDID(raw, preferBooted: true) else {
+            sendJSON(conn, status: 400, ["ok": false, "error": Self.unknownTarget])
             return
         }
         do {
@@ -841,7 +851,7 @@ public final class GestureWebHub: @unchecked Sendable {
             }
 
             // 입력 명령은 보호 기기/에이전트 임대를 존중한다(짧은 command 임대).
-            if LeaseStore.shared.isProtected(udid) {
+            if isProtected(udid) {
                 sendJSON(conn, status: 403, ["ok": false, "error": "Protected device"])
                 return
             }

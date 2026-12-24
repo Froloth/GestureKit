@@ -43,3 +43,64 @@ import Testing
     }
     #expect(try await code("fixture", "net_mock_list", "Unknown") == 400)
 }
+
+private func hubCode(_ hub: GestureWebHub, _ token: String, _ path: String, _ body: [String: Any]) async throws -> Int {
+    var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(hub.status.port)\(path)")))
+    request.httpMethod = "POST"
+    request.setValue(token, forHTTPHeaderField: "X-GestureHub-Token")
+    request.httpBody = try JSONSerialization.data(withJSONObject: body)
+    let (_, response) = try await URLSession.shared.data(for: request)
+    return try #require(response as? HTTPURLResponse).statusCode
+}
+
+@Test func sharedNameSelectsTheBootedSimulator() async throws {
+    let hub = GestureWebHub()
+    let first = HubFixtureDevice(), second = HubFixtureDevice()
+    second.id = "OTHER-UDID"
+    hub.inventory = { [first, second] }
+    try hub.start(port: 0, token: "fixture")
+    defer { hub.stop() }
+    let wide = try hub.createScopedLink(allowControl: true), bound = try hub.createScopedLink(udid: first.id, allowControl: true)
+    let body = ["cmd": "net_mock_list", "udid": first.label]
+    for (firstBooted, secondBooted, code) in [(false, true, 200), (false, false, 400), (true, true, 400)] {
+        (first.booted, second.booted) = (firstBooted, secondBooted)
+        for token in ["fixture", wide.token] {
+            #expect(try await hubCode(hub, token, "/api/v1/exec", body) == code)
+        }
+        #expect(try await hubCode(hub, bound.token, "/api/v1/exec", body) == 403)
+        #expect(throws: (any Error).self) { try hub.createScopedLink(udid: first.label) }
+    }
+    (first.booted, second.booted) = (false, true)
+    #expect(try hub.resolveUDID("fixture", preferBooted: true) == second.id)
+}
+
+@Test func omittedTargetMayBeNull() async throws {
+    let hub = GestureWebHub()
+    let device = HubFixtureDevice()
+    hub.inventory = { [device] }
+    try hub.start(port: 0, token: "fixture")
+    defer { hub.stop() }
+    let link = try hub.createScopedLink(udid: device.id)
+    let targets: [(Any, Int)] = [(NSNull(), 200), ("", 200), (42, 400), ([device.id], 400)]
+    for (target, code) in targets {
+        #expect(try await hubCode(hub, link.token, "/api/v1/exec", ["cmd": "net_mock_list", "udid": target]) == code)
+    }
+}
+
+@Test func actionsUseTheStoredIdentifier() async throws {
+    let hub = GestureWebHub()
+    let device = HubFixtureDevice()
+    hub.inventory = { [device] }
+    hub.isProtected = { $0 == device.id }
+    try hub.start(port: 0, token: "fixture")
+    defer { hub.stop() }
+    let link = try hub.createScopedLink(udid: device.id, allowControl: true)
+    for target in [device.id, device.id.lowercased()] {
+        #expect(try await hubCode(hub, "fixture", "/api/action", ["op": "tap", "udid": target]) == 403)
+        #expect(try await hubCode(hub, link.token, "/api/action", ["op": "tap", "udid": target]) == 403)
+    }
+    // Only an operation without effect is safe to send here.
+    for target in ["booted", "all", "SOME"] {
+        #expect(try await hubCode(hub, "fixture", "/api/action", ["op": "none", "udid": target]) == 400)
+    }
+}

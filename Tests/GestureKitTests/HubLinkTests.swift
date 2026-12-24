@@ -39,8 +39,10 @@ import Testing
 final class HubFixtureDevice: GHSimDeviceInfo {
     var id = "SOME-UDID"
     var label = "Fixture"
+    var booted = false
     override var udid: String { id }
     override var name: String { label }
+    override var isBooted: Bool { booted }
 }
 
 @Test func scopedLinkBindsTheResolvedIdentifier() throws {
