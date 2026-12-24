@@ -421,13 +421,32 @@ public final class GestureMCPServer: @unchecked Sendable {
         return Swift.min(hi, Swift.max(lo, Int(rounded)))
     }
 
-    private static func validateInput(_ args: [String: Any], durationKey: String) throws {
-        if args[durationKey] != nil {
-            try SimulatorInputLimits.checkDuration(double(args, durationKey) ?? .nan)
+    /// Checks the number that this call uses. JSON null and an empty text mean "not given".
+    private static func validateInput(_ name: String, _ action: String, _ args: [String: Any]) throws {
+        func number(_ key: String) -> Double? {
+            guard let raw = args[key], !(raw is NSNull), (raw as? String) != "" else { return nil }
+            return double(args, key) ?? .nan
         }
-        if args["control"] as? String == "crown", args["value"] != nil {
-            _ = try SimulatorInputLimits.crownSteps(double(args, "value") ?? .nan)
+        let control = args["control"] as? String ?? ""
+        let durationKey: String
+        switch (name, action) {
+        case ("gesture", "tap"), ("gesture", "long_press"), ("gesture", "drag"),
+             ("gesture", "vision_tap"), ("gesture", "vision_drag"), ("gesture", "vision_zoom"),
+             ("tap", _), ("long_press", _), ("drag", _):
+            durationKey = "seconds"
+        case ("inspect", "screenshot") where bool(args, "dual") == true && optionalString(args, "path") != nil:
+            durationKey = "seconds"
+        case ("input", "control") where control == "crown", ("device_control", _) where control == "crown":
+            if let steps = number("value") { _ = try SimulatorInputLimits.crownSteps(steps) }
+            return
+        case ("input", "control") where ["crown_press", "side_button", "action_button"].contains(control),
+             ("device_control", _) where ["crown_press", "side_button", "action_button"].contains(control),
+             ("input", "button"), ("press_button", _):
+            durationKey = "hold"
+        default:
+            return
         }
+        if let seconds = number(durationKey) { try SimulatorInputLimits.checkDuration(seconds) }
     }
 
     static func required(_ args: [String: Any], _ key: String) throws -> Double {
@@ -614,11 +633,7 @@ public final class GestureMCPServer: @unchecked Sendable {
 
     func call(_ name: String, _ args: [String: Any]) throws -> Output {
         let action = (args["action"] as? String) ?? ""
-        if name == "gesture" || (name == "inspect" && action == "compare") {
-            try Self.validateInput(args, durationKey: "seconds")
-        } else if name == "input" {
-            try Self.validateInput(args, durationKey: "hold")
-        }
+        try Self.validateInput(name, action, args)
         let targetUDID = Self.optionalString(args, "udid")
             ?? Self.optionalString(args, "token").flatMap { store.lease(token: $0)?.udid }
         updatePresence(.busy(tool: name, action: action, udid: targetUDID))
@@ -1694,11 +1709,7 @@ public final class GestureMCPServer: @unchecked Sendable {
 
     /// The original 41-tool behavior. Text output is compact JSON instead of pretty-printed.
     func legacyCall(_ name: String, _ args: [String: Any]) throws -> [[String: Any]] {
-        if ["tap", "long_press", "drag"].contains(name) {
-            try Self.validateInput(args, durationKey: "seconds")
-        } else if name == "device_control" || name == "press_button" {
-            try Self.validateInput(args, durationKey: "hold")
-        }
+        try Self.validateInput(name, "", args)
         let D = Self.double, R = Self.required, S = Self.string
         switch name {
         case "list_devices":
@@ -1741,7 +1752,7 @@ public final class GestureMCPServer: @unchecked Sendable {
             var spec = GestureSpec(kind: .drag)
             spec.center = NPoint(try R(args, "x1"), try R(args, "y1"))
             spec.end = NPoint(try R(args, "x2"), try R(args, "y2"))
-            if let f = Self.int(args, "fingers", min: 1, max: 10) { spec.fingers = f }
+            if let f = Self.int(args, "fingers", min: 1, max: 20) { spec.fingers = f }
             if let s = D(args, "seconds") { spec.duration = s }
             return try legacyGesture(args, spec)
         case "swipe":
@@ -1749,7 +1760,7 @@ public final class GestureMCPServer: @unchecked Sendable {
             guard let dir = SwipeDirection(rawValue: try S(args, "direction")) else { throw GestureHubError("direction은 up/down/left/right") }
             spec.direction = dir
             if let x = D(args, "x"), let y = D(args, "y") { spec.center = NPoint(x, y) }
-            if let f = Self.int(args, "fingers", min: 1, max: 10) { spec.fingers = f }
+            if let f = Self.int(args, "fingers", min: 1, max: 20) { spec.fingers = f }
             if let d = D(args, "distance") { spec.distance = d }
             return try legacyGesture(args, spec)
         case "pinch":
@@ -1757,13 +1768,13 @@ public final class GestureMCPServer: @unchecked Sendable {
             spec.center = NPoint(try R(args, "x"), try R(args, "y"))
             spec.startRadius = try R(args, "from")
             spec.endRadius = try R(args, "to")
-            if let f = Self.int(args, "fingers", min: 2, max: 10) { spec.fingers = f }
+            if let f = Self.int(args, "fingers", min: 2, max: 20) { spec.fingers = f }
             return try legacyGesture(args, spec)
         case "rotate_gesture":
             var spec = GestureSpec(kind: .rotate)
             spec.center = NPoint(try R(args, "x"), try R(args, "y"))
             spec.rotation = try R(args, "degrees")
-            if let f = Self.int(args, "fingers", min: 2, max: 10) { spec.fingers = f }
+            if let f = Self.int(args, "fingers", min: 2, max: 20) { spec.fingers = f }
             return try legacyGesture(args, spec)
         case "edge_swipe":
             var spec = GestureSpec(kind: .edgeSwipe)

@@ -257,7 +257,7 @@ public final class VisionInput: @unchecked Sendable {
         defer { releaseIfNeeded() }
         try pinchBegan(at: from)
         Thread.sleep(forTimeInterval: holdBefore)
-        let steps = max(2, Int(duration * 60))
+        let steps = max(2, Int(max(0, duration) * 60))
         for i in 1...steps {
             let t = easing.apply(Double(i) / Double(steps))
             try pinchMoved(to: from.lerp(to: to, t))
@@ -273,7 +273,7 @@ public final class VisionInput: @unchecked Sendable {
         defer { releaseIfNeeded() }
         try pinchBegan(at: point, twoHanded: true)
         Thread.sleep(forTimeInterval: 0.05)
-        let steps = max(2, Int(duration * 60))
+        let steps = max(2, Int(max(0, duration) * 60))
         for i in 1...steps {
             let t = Easing.easeInOut.apply(Double(i) / Double(steps))
             try twoHandMoved(scale: 1 + (scale - 1) * t, rotation: rotation * t)

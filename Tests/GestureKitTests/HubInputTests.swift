@@ -11,8 +11,9 @@ import Testing
         ("gesture", ["action": "drag", "seconds": 1e18]),
         ("gesture", ["action": "vision_zoom", "seconds": "3600.1"]),
         ("input", ["action": "control", "control": "crown", "value": 1e19]),
-        ("input", ["action": "control", "control": "crown", "value": 0]),
-        ("input", ["action": "button", "hold": -1])
+        ("input", ["action": "control", "control": "crown", "value": true]),
+        ("input", ["action": "button", "hold": 3601]),
+        ("inspect", ["action": "screenshot", "dual": true, "path": "unused.png", "seconds": 1e18])
     ]
     for (tool, args) in cases {
         var request = URLRequest(url: try #require(URL(string: "http://127.0.0.1:\(status.port)/api/mcp")))

@@ -81,19 +81,30 @@ public enum ScreenComparator {
     }
 }
 
+/// Upper limits for numbers that become integers or sleep times. NaN fails every check.
+/// A negative time is not an error: the callers treat it as 0.
 package enum SimulatorInputLimits {
     package static func checkDuration(_ seconds: Double) throws {
-        guard (0...3_600).contains(seconds) else {
-            throw GestureHubError("Input duration out of range (0 to 3600 seconds)")
+        guard seconds <= 3_600 else {
+            throw GestureHubError("Input duration out of range (at most 3600 seconds)")
         }
     }
 
-    // One detent per 30 ms, for at most one hour.
-    package static func crownSteps(_ value: Double) throws -> Int {
-        guard let count = Int(exactly: value), count != 0, (-120_000...120_000).contains(count) else {
-            throw GestureHubError("Crown steps out of range (nonzero integers within ±120000)")
+    /// Time of a wait step or a touch sample, at most one day.
+    package static func nanoseconds(_ seconds: Double) throws -> UInt64 {
+        guard seconds <= 86_400 else {
+            throw GestureHubError("Time out of range (at most one day)")
         }
-        return count
+        return UInt64(max(0, seconds) * 1_000_000_000)
+    }
+
+    /// Number of single crown steps, rounded and at least one. One step takes 30 ms, so the limit is one hour.
+    package static func crownSteps(_ value: Double) throws -> Int {
+        let count = abs(value).rounded()
+        guard count <= 120_000 else {
+            throw GestureHubError("Crown steps out of range (at most 120000 in either direction)")
+        }
+        return max(1, Int(count))
     }
 }
 
@@ -108,9 +119,7 @@ public final class GestureRunner: @unchecked Sendable {
     }
 
     public func play(_ sequence: TouchSequence, cancel: CancellationFlag? = nil) throws {
-        guard sequence.samples.allSatisfy({ (0...86_400).contains($0.t) }) else {
-            throw GestureHubError("Touch timestamps must be within one day")
-        }
+        let times = try sequence.samples.map { try SimulatorInputLimits.nanoseconds($0.t) }
         let start = DispatchTime.now().uptimeNanoseconds
         var lastPoints: [NPoint] = []
         defer {
@@ -119,10 +128,9 @@ public final class GestureRunner: @unchecked Sendable {
                 onTouches?([])
             }
         }
-        for sample in sequence.samples {
+        for (sample, time) in zip(sequence.samples, times) {
             if cancel?.isCancelled == true { return }
-            let deadline = start + UInt64(max(0, sample.t) * 1_000_000_000)
-            Self.sleep(until: deadline, cancel: cancel)
+            Self.sleep(until: start + time, cancel: cancel)
             if cancel?.isCancelled == true { return }
             try controller.send(sample)
             lastPoints = sample.points
@@ -140,8 +148,8 @@ public final class GestureRunner: @unchecked Sendable {
         case .touches(let sequence):
             try play(sequence, cancel: cancel)
         case .wait(let seconds):
-            try SimulatorInputLimits.checkDuration(seconds)
-            Self.sleep(until: DispatchTime.now().uptimeNanoseconds + UInt64(max(0, seconds) * 1_000_000_000), cancel: cancel)
+            let time = try SimulatorInputLimits.nanoseconds(seconds)
+            Self.sleep(until: DispatchTime.now().uptimeNanoseconds + time, cancel: cancel)
         case .button(let button, let hold):
             try controller.press(button, hold: hold)
         case .text(let text):
