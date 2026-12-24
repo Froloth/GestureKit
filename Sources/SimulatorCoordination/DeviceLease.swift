@@ -115,6 +115,11 @@ struct LeaseRegistry: Codable {
     var protected: [String: DeviceProtection] = [:]
     var queues: [String: [LeaseTicket]] = [:]
     var pool: [String: PoolDevice] = [:]
+
+    /// The only place that compares a protected identifier. The case of the letters does not count.
+    func protection(for udid: String) -> DeviceProtection? {
+        protected.first { $0.key.caseInsensitiveCompare(udid) == .orderedSame }?.value
+    }
 }
 
 public enum LeaseError: LocalizedError, Sendable {
@@ -273,9 +278,7 @@ public final class LeaseStore: @unchecked Sendable {
     }
 
     public func isProtected(_ udid: String) -> Bool {
-        (try? withRegistry { reg in
-            reg.protected.keys.contains { $0.caseInsensitiveCompare(udid) == .orderedSame }
-        }) ?? false
+        (try? withRegistry { $0.protection(for: udid) != nil }) ?? false
     }
 
     public func waiting(for udid: String) -> Int {
@@ -381,7 +384,7 @@ public final class LeaseStore: @unchecked Sendable {
         while true {
             var waitPosition: Int?
             let outcome: Result<DeviceLease, LeaseError>? = try withRegistry { reg in
-                if !request.ignoreProtection, let p = reg.protected[request.udid] { return .failure(.protected(p)) }
+                if !request.ignoreProtection, let p = reg.protection(for: request.udid) { return .failure(.protected(p)) }
                 let now = Date()
                 if let current = reg.leases[request.udid] {
                     let sameHolder = current.owner == request.owner && current.pid == request.pid && current.kind == request.kind
