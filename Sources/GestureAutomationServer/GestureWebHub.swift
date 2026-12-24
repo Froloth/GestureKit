@@ -295,6 +295,19 @@ public final class GestureWebHub: @unchecked Sendable {
         return length ?? 0
     }
 
+    static func acceptsLocalRequest(host: String?, origin: String?, method: String) -> Bool {
+        guard let host = host?.lowercased() else { return origin == nil }
+        let loopback = ["localhost", "127.0.0.1", "[::1]"]
+        guard loopback.contains(where: { address in
+            if host == address { return true }
+            guard host.hasPrefix(address + ":") else { return false }
+            let port = host.dropFirst(address.count + 1)
+            return port.utf8.allSatisfy { (48...57).contains($0) } && UInt16(port) != nil
+        }) else { return false }
+        guard method == "POST", let origin = origin?.lowercased() else { return true }
+        return origin == "http://" + host || origin == "https://" + host
+    }
+
     private func dispatchHTTP(conn: NWConnection, header: String, body: Data) {
         let lines = header.split(separator: "\r\n")
         guard let first = lines.first else { conn.cancel(); return }
@@ -311,12 +324,21 @@ public final class GestureWebHub: @unchecked Sendable {
         let query = Dictionary((comps.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
 
         // 헤더 파싱 및 토큰/공유 링크 권한 검증
+        let st = self.status
         var headers: [String: String] = [:]
         for line in lines.dropFirst() {
-            let kv = line.split(separator: ":", maxSplits: 1)
-            if kv.count == 2 {
-                headers[kv[0].trimmingCharacters(in: .whitespaces).lowercased()] = kv[1].trimmingCharacters(in: .whitespaces)
+            let kv = line.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard kv.count == 2 else { continue }
+            let key = kv[0].lowercased()
+            if st.token == nil, key == "host" || key == "origin", headers[key] != nil {
+                sendJSON(conn, status: 400, ["ok": false, "error": "Repeated request authority"])
+                return
             }
+            headers[key] = kv[1].trimmingCharacters(in: .whitespaces)
+        }
+        if st.token == nil, !Self.acceptsLocalRequest(host: headers["host"], origin: headers["origin"], method: method) {
+            sendJSON(conn, status: 403, ["ok": false, "error": "Host or Origin refused. Start the hub with a token to use another host name."])
+            return
         }
         var supplied = query["token"]
         if supplied == nil {
@@ -327,7 +349,6 @@ public final class GestureWebHub: @unchecked Sendable {
             }
         }
 
-        let st = self.status
         let authScope: AuthScope
         if let sup = supplied, sup.hasPrefix("ghs_") {
             lock.lock()
