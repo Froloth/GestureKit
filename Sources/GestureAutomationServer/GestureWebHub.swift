@@ -155,19 +155,34 @@ public final class GestureWebHub: @unchecked Sendable {
         old?.cancel()
     }
 
+    var inventory: (() -> [GHSimDeviceInfo])?
+
+    private func resolveUDID(_ value: String) throws -> String {
+        let devices = try inventory?() ?? ensureHub().devices()
+        if let exact = devices.first(where: { $0.udid.caseInsensitiveCompare(value) == .orderedSame }) {
+            return exact.udid
+        }
+        let matches = devices.filter { $0.name.caseInsensitiveCompare(value) == .orderedSame }
+        guard matches.count == 1 else {
+            throw GestureHubError("Expected a simulator UDID or a unique simulator name.")
+        }
+        return matches[0].udid
+    }
+
     /// 만료 시간(TTL)과 읽기 전용/조작 권한, 특정 기기 범위를 지정한 공유 링크를 발급한다.
     public func createScopedLink(udid: String? = nil, allowControl: Bool = false, ttlSeconds: TimeInterval = 1800) throws -> ScopedLink {
         let st = self.status
         guard st.running else {
             throw GestureHubError("웹 허브가 실행 중이 아닙니다 (먼저 gesturectl serve 또는 GUI 웹 허브를 켜세요)")
         }
+        let udid = try udid.flatMap { $0.isEmpty ? nil : try resolveUDID($0) }
         let tok = "ghs_" + Self.generateToken()
         let exp = Date().addingTimeInterval(max(30, min(86400 * 7, ttlSeconds)))
-        let devQuery = (udid?.isEmpty == false) ? "&udid=\(udid!)" : ""
+        let devQuery = udid.map { "&udid=\($0)" } ?? ""
         let localURL = "http://127.0.0.1:\(st.port)/?token=\(tok)\(devQuery)"
         let lanIP = Self.primaryLANAddress()
         let lanURL = (st.host == "127.0.0.1" || st.host == "localhost") ? nil : lanIP.map { "http://\($0):\(st.port)/?token=\(tok)\(devQuery)" }
-        let link = ScopedLink(token: tok, udid: udid?.isEmpty == true ? nil : udid, allowControl: allowControl,
+        let link = ScopedLink(token: tok, udid: udid, allowControl: allowControl,
                               expiresAt: exp, localURL: localURL, lanURL: lanURL)
         lock.lock()
         scopedLinks[tok] = link
@@ -532,12 +547,19 @@ public final class GestureWebHub: @unchecked Sendable {
     }
 
     private func handleCreateLink(_ conn: NWConnection, body: Data) {
-        let json = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any]) ?? [:]
-        let udid = json["udid"] as? String
-        let allowControl = (json["control"] as? Bool) ?? false
-        let ttl = Self.parseTTL(json["ttl"] as? String)
+        struct Options: Decodable {
+            let udid: String?
+            let control: Bool?
+            let ttl: String?
+        }
+        let payload = body.isEmpty ? Data("{}".utf8) : body
+        guard let options = try? JSONDecoder().decode(Options.self, from: payload) else {
+            sendJSON(conn, status: 400, ["ok": false, "error": "Invalid share link options"])
+            return
+        }
         do {
-            let link = try createScopedLink(udid: udid, allowControl: allowControl, ttlSeconds: ttl)
+            let link = try createScopedLink(udid: options.udid, allowControl: options.control ?? false,
+                                            ttlSeconds: Self.parseTTL(options.ttl))
             sendJSON(conn, status: 200, [
                 "ok": true,
                 "token": link.token,
@@ -548,7 +570,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 "lanURL": link.lanURL ?? NSNull()
             ])
         } catch {
-            sendJSON(conn, status: 500, ["ok": false, "error": error.localizedDescription])
+            sendJSON(conn, status: 400, ["ok": false, "error": error.localizedDescription])
         }
     }
 

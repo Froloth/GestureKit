@@ -123,6 +123,7 @@ struct SimulatorTurboProTests {
     @Test("WebHub issues expiring scoped share links and serves MCP JSON-RPC over HTTP")
     func webHubScopedLinkAndMCPOverHTTP() throws {
         let hub = GestureWebHub()
+        hub.inventory = { [HubFixtureDevice()] }
         let st = try hub.start(host: "127.0.0.1", port: 0, token: "secret-master")
         defer { hub.stop() }
         #expect(st.running)
