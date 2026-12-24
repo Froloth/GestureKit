@@ -1,7 +1,7 @@
 class Gesturectl < Formula
   desc "Multi-touch Simulator & physical Apple device CLI and MCP v2 automation server"
   homepage "https://github.com/Froloth/GestureKit"
-  url "https://github.com/Froloth/GestureKit/archive/refs/tags/v2.3.0.tar.gz"
+  url "https://github.com/Froloth/GestureKit/archive/refs/tags/v2.3.1.tar.gz"
   sha256 "REPLACE_WITH_RELEASE_TARBALL_SHA256"
   license "GPL-3.0-only"
   head "https://github.com/Froloth/GestureKit.git", branch: "main"
