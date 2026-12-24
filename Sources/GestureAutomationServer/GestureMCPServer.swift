@@ -421,6 +421,15 @@ public final class GestureMCPServer: @unchecked Sendable {
         return Swift.min(hi, Swift.max(lo, Int(rounded)))
     }
 
+    private static func validateInput(_ args: [String: Any], durationKey: String) throws {
+        if args[durationKey] != nil {
+            try SimulatorInputLimits.checkDuration(double(args, durationKey) ?? .nan)
+        }
+        if args["control"] as? String == "crown", args["value"] != nil {
+            _ = try SimulatorInputLimits.crownSteps(double(args, "value") ?? .nan)
+        }
+    }
+
     static func required(_ args: [String: Any], _ key: String) throws -> Double {
         guard let v = double(args, key) else { throw GestureHubError("\(key) is required") }
         return v
@@ -605,6 +614,11 @@ public final class GestureMCPServer: @unchecked Sendable {
 
     func call(_ name: String, _ args: [String: Any]) throws -> Output {
         let action = (args["action"] as? String) ?? ""
+        if name == "gesture" || (name == "inspect" && action == "compare") {
+            try Self.validateInput(args, durationKey: "seconds")
+        } else if name == "input" {
+            try Self.validateInput(args, durationKey: "hold")
+        }
         let targetUDID = Self.optionalString(args, "udid")
             ?? Self.optionalString(args, "token").flatMap { store.lease(token: $0)?.udid }
         updatePresence(.busy(tool: name, action: action, udid: targetUDID))
@@ -1680,6 +1694,11 @@ public final class GestureMCPServer: @unchecked Sendable {
 
     /// The original 41-tool behavior. Text output is compact JSON instead of pretty-printed.
     func legacyCall(_ name: String, _ args: [String: Any]) throws -> [[String: Any]] {
+        if ["tap", "long_press", "drag"].contains(name) {
+            try Self.validateInput(args, durationKey: "seconds")
+        } else if name == "device_control" || name == "press_button" {
+            try Self.validateInput(args, durationKey: "hold")
+        }
         let D = Self.double, R = Self.required, S = Self.string
         switch name {
         case "list_devices":
@@ -1722,7 +1741,7 @@ public final class GestureMCPServer: @unchecked Sendable {
             var spec = GestureSpec(kind: .drag)
             spec.center = NPoint(try R(args, "x1"), try R(args, "y1"))
             spec.end = NPoint(try R(args, "x2"), try R(args, "y2"))
-            if let f = D(args, "fingers") { spec.fingers = Int(f) }
+            if let f = Self.int(args, "fingers", min: 1, max: 10) { spec.fingers = f }
             if let s = D(args, "seconds") { spec.duration = s }
             return try legacyGesture(args, spec)
         case "swipe":
@@ -1730,7 +1749,7 @@ public final class GestureMCPServer: @unchecked Sendable {
             guard let dir = SwipeDirection(rawValue: try S(args, "direction")) else { throw GestureHubError("direction은 up/down/left/right") }
             spec.direction = dir
             if let x = D(args, "x"), let y = D(args, "y") { spec.center = NPoint(x, y) }
-            if let f = D(args, "fingers") { spec.fingers = Int(f) }
+            if let f = Self.int(args, "fingers", min: 1, max: 10) { spec.fingers = f }
             if let d = D(args, "distance") { spec.distance = d }
             return try legacyGesture(args, spec)
         case "pinch":
@@ -1738,13 +1757,13 @@ public final class GestureMCPServer: @unchecked Sendable {
             spec.center = NPoint(try R(args, "x"), try R(args, "y"))
             spec.startRadius = try R(args, "from")
             spec.endRadius = try R(args, "to")
-            if let f = D(args, "fingers") { spec.fingers = max(2, Int(f)) }
+            if let f = Self.int(args, "fingers", min: 2, max: 10) { spec.fingers = f }
             return try legacyGesture(args, spec)
         case "rotate_gesture":
             var spec = GestureSpec(kind: .rotate)
             spec.center = NPoint(try R(args, "x"), try R(args, "y"))
             spec.rotation = try R(args, "degrees")
-            if let f = D(args, "fingers") { spec.fingers = max(2, Int(f)) }
+            if let f = Self.int(args, "fingers", min: 2, max: 10) { spec.fingers = f }
             return try legacyGesture(args, spec)
         case "edge_swipe":
             var spec = GestureSpec(kind: .edgeSwipe)

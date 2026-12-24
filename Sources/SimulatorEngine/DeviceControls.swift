@@ -30,7 +30,7 @@ extension DeviceController {
             try setHinge(position: position, duration: duration)
         case .crown(let steps):
             // 한 번에 크게 보내면 한 칸만 움직이므로 칸마다 나눠 보낸다.
-            let count = max(1, Int(abs(steps).rounded()))
+            let count = abs(try SimulatorInputLimits.crownSteps(steps))
             let sign: Double = steps >= 0 ? 1 : -1
             for _ in 0..<count {
                 if profile.crown?.kind == .dial {

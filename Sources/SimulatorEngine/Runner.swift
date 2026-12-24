@@ -81,6 +81,22 @@ public enum ScreenComparator {
     }
 }
 
+package enum SimulatorInputLimits {
+    package static func checkDuration(_ seconds: Double) throws {
+        guard (0...3_600).contains(seconds) else {
+            throw GestureHubError("Input duration out of range (0 to 3600 seconds)")
+        }
+    }
+
+    // One detent per 30 ms, for at most one hour.
+    package static func crownSteps(_ value: Double) throws -> Int {
+        guard let count = Int(exactly: value), count != 0, (-120_000...120_000).contains(count) else {
+            throw GestureHubError("Crown steps out of range (nonzero integers within ±120000)")
+        }
+        return count
+    }
+}
+
 /// 터치 시퀀스와 시나리오를 시각에 맞춰 시뮬레이터로 보낸다. 호출한 스레드를 막으므로 백그라운드에서 부른다.
 public final class GestureRunner: @unchecked Sendable {
     public let controller: DeviceController
@@ -92,6 +108,9 @@ public final class GestureRunner: @unchecked Sendable {
     }
 
     public func play(_ sequence: TouchSequence, cancel: CancellationFlag? = nil) throws {
+        guard sequence.samples.allSatisfy({ (0...86_400).contains($0.t) }) else {
+            throw GestureHubError("Touch timestamps must be within one day")
+        }
         let start = DispatchTime.now().uptimeNanoseconds
         var lastPoints: [NPoint] = []
         defer {
@@ -114,10 +133,14 @@ public final class GestureRunner: @unchecked Sendable {
     public func run(_ action: StepAction, cancel: CancellationFlag? = nil) throws {
         switch action {
         case .gesture(let spec):
+            for value in [spec.duration, spec.pressDuration, spec.holdBefore, spec.holdAfter, spec.tapInterval] {
+                try SimulatorInputLimits.checkDuration(value)
+            }
             try play(spec.plan(geometry: controller.geometry), cancel: cancel)
         case .touches(let sequence):
             try play(sequence, cancel: cancel)
         case .wait(let seconds):
+            try SimulatorInputLimits.checkDuration(seconds)
             Self.sleep(until: DispatchTime.now().uptimeNanoseconds + UInt64(max(0, seconds) * 1_000_000_000), cancel: cancel)
         case .button(let button, let hold):
             try controller.press(button, hold: hold)

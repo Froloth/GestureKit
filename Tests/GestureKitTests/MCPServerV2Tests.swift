@@ -471,3 +471,23 @@ private func budgetServer(devices: [SimulatorBudgetDevice], claims: [Data?] = []
     #expect(scanned > 50, "scanner found too few files (\(scanned)); root may be wrong: \(root.path)")
     #expect(hits.isEmpty, "\(hits)")
 }
+
+@Test func simulatorInputRangeBoundaries() throws {
+    for value in [0.0, 3_600] { try SimulatorInputLimits.checkDuration(value) }
+    for value in [-1.0, 3_601, .nan, .infinity] {
+        #expect(throws: GestureHubError.self) { try SimulatorInputLimits.checkDuration(value) }
+    }
+    for value in [-120_000, -1, 1, 120_000] {
+        #expect(try SimulatorInputLimits.crownSteps(Double(value)) == value)
+    }
+    for value in [-120_001.0, 0, 0.5, 120_001, .nan, .infinity, Double(Int.min)] {
+        #expect(throws: GestureHubError.self) { try SimulatorInputLimits.crownSteps(value) }
+    }
+
+    let legacy = server(legacy: true)
+    for (tool, args) in [("long_press", ["seconds": "3601"]), ("device_control", ["control": "crown", "value": "120001"])] {
+        let result = call(legacy, tool, args)
+        #expect(result["isError"] as? Bool == true)
+        #expect(GestureMCPServer.compactJSON(result).contains("out of range"))
+    }
+}
