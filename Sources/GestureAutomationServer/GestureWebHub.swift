@@ -349,7 +349,12 @@ public final class GestureWebHub: @unchecked Sendable {
         case ("GET", "/"):
             sendHTML(conn, Self.consoleHTML)
         case ("GET", "/api/status"):
-            sendJSON(conn, status: 200, ["ok": true, "host": st.host, "port": Int(st.port), "localURL": st.localURL, "lanURL": st.lanURL ?? NSNull()])
+            var data: [String: Any] = ["ok": true, "host": st.host, "port": Int(st.port)]
+            if case .full = authScope {
+                data["localURL"] = st.localURL
+                data["lanURL"] = st.lanURL ?? NSNull()
+            }
+            sendJSON(conn, status: 200, data)
         case ("GET", "/api/devices"):
             handleListDevices(conn, scope: authScope)
         case ("GET", "/api/frame"):
@@ -446,6 +451,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 "Content-Type: image/jpeg",
                 "Content-Length: \(jpeg.count)",
                 "Cache-Control: no-store",
+                "Referrer-Policy: no-referrer",
                 "X-Screen-Width: \(Int(px.width))",
                 "X-Screen-Height: \(Int(px.height))",
                 "Connection: close",
@@ -477,6 +483,7 @@ public final class GestureWebHub: @unchecked Sendable {
                 "Content-Type: image/png",
                 "Content-Length: \(png.count)",
                 "Cache-Control: no-store",
+                "Referrer-Policy: no-referrer",
                 "Connection: close",
                 "",
                 ""
@@ -831,6 +838,7 @@ public final class GestureWebHub: @unchecked Sendable {
             "Content-Type: application/json; charset=utf-8",
             "Content-Length: \(data.count)",
             "Cache-Control: no-store",
+            "Referrer-Policy: no-referrer",
             "Connection: close",
             "",
             ""
@@ -847,6 +855,7 @@ public final class GestureWebHub: @unchecked Sendable {
             "Content-Type: text/html; charset=utf-8",
             "Content-Length: \(data.count)",
             "Cache-Control: no-store",
+            "Referrer-Policy: no-referrer",
             "Connection: close",
             "",
             ""
