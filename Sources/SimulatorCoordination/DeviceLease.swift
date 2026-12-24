@@ -273,7 +273,9 @@ public final class LeaseStore: @unchecked Sendable {
     }
 
     public func isProtected(_ udid: String) -> Bool {
-        (try? withRegistry { $0.protected[udid] != nil }) ?? false
+        (try? withRegistry { reg in
+            reg.protected.keys.contains { $0.caseInsensitiveCompare(udid) == .orderedSame }
+        }) ?? false
     }
 
     public func waiting(for udid: String) -> Int {

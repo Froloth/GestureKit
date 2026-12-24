@@ -172,6 +172,8 @@ private func tempStore() -> LeaseStore {
 @Test func protectedDeviceCannotBeLeasedByAgents() throws {
     let store = tempStore()
     try store.protect(udid: "WORK", note: "개인 작업용")
+    for spelling in ["WORK", "work", "Work"] { #expect(store.isProtected(spelling)) }
+    #expect(!store.isProtected("OTHER"))
     #expect(throws: LeaseError.self) {
         try store.acquire(.init(udid: "WORK", owner: "agent-a", ttl: 60))
     }
