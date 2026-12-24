@@ -112,6 +112,23 @@ struct SimulatorTurboProTests {
         #expect(mgr.listMocks(udid: testUDID).isEmpty)
     }
 
+    @Test("A mock that cannot be written leaves the network manager usable")
+    func networkMockWriteFailure() throws {
+        let udid = "TEST-NET-\(UUID().uuidString)"
+        let mgr = SimulatorNetworkManager.shared
+        let folder = mgr.directory(for: udid)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A folder with content in the place of the file makes the write fail.
+        try FileManager.default.createDirectory(at: folder.appendingPathComponent("mocks.json/used"), withIntermediateDirectories: true)
+        #expect(throws: (any Error).self) { try mgr.addMock(udid: udid, url: "https://api.example.com/*") }
+        let listed = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            _ = mgr.listMocks(udid: udid)
+            listed.signal()
+        }
+        #expect(listed.wait(timeout: .now() + 5) == .success)
+    }
+
     @Test("Mach-O LC_UUID fingerprinter extracts real binary slice UUIDs in milliseconds")
     func machOUUIDExtraction() throws {
         // `/usr/bin/true` is a standard Mach-O binary on macOS (fat universal binary with arm64/x86_64 slices).

@@ -759,11 +759,11 @@ public final class SimulatorNetworkManager: @unchecked Sendable {
         let code = min(599, max(100, status ?? 200))
         let rule = SimulatorNetworkMockRule(url: trimmed, status: code, body: body, latencyMs: latencyMs, fail: fail)
         lock.lock()
+        defer { lock.unlock() }
         var rules = loadMocksUnlocked(udid: udid)
         rules.removeAll { $0.url == trimmed }
         rules.append(rule)
         try saveMocksUnlocked(udid: udid, rules: rules)
-        lock.unlock()
         return rule
     }
 
